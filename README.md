@@ -178,6 +178,31 @@ Status: Implemented. Lessons are written by the agents themselves, so the hive s
 ### Optional local model (Ollama)
 Settings > Local model. Off by default. When enabled, the engine **Claude Code (local model)** runs the normal `claude` CLI against your local Ollama server, with every model tier mapped to the local model. **Set up** imports your `.gguf` into Ollama under its own name with a Claude-Code-sized context (it does not touch your own Modelfile; a Modelfile with `num_ctx 1024` cannot work with Claude Code). **Test tool calling** sends one real tool request, because Claude Code needs tool support. Hivedesk starts `ollama serve` itself when a local agent starts, with flash attention and a q8 KV cache. Expect slow answers from a 27B model on an 8 GB GPU.
 
+## Manage from Claude Code (plugin)
+
+The `claude-plugin/` folder is a Claude Code plugin: manage and call your agents from any chat, in any folder. Install it once from this repository (needs Node 18+ on PATH):
+
+```powershell
+claude plugin marketplace add "C:\path\to\this\repo"
+```
+
+```powershell
+claude plugin install hivedesk@hivedesk
+```
+
+Open the Hivedesk app, start a new Claude Code chat, then use `/hivedesk:hive` or just say what you want:
+
+- "hire a QA tester and a security analyst for this project"
+- "ask Orion for a status" (starts the agent if needed and waits for its reply)
+- "switch Dwight to opus, high effort", "stop the frontend lead", "what is in my inbox?"
+- "run my Designer's persona on this file, here in this chat"
+
+Tools: list, get, hire, update, start/stop/fresh/archive, kill (needs the exact name), ask, broadcast, inbox, tasks, board and log, knowledge notes.
+
+**Only in the app, never from a chat:** answering permission prompts, secret office approvals (the secret office is invisible to the plugin), full-auto autonomy, custom commands and settings.
+
+How it works: while running, the app serves a control API on `127.0.0.1` with a random token written to `~/.hivedesk/control.json`. Hivedesk's own agents are refused by the plugin. That is a guard rail, not a sandbox: any program running as you that can read that file can use the API.
+
 ## Autonomy levels
 
 | Setting | Claude Code | Codex |
@@ -194,6 +219,8 @@ Full auto lets an agent run any command without asking. Use it only in folders y
 src/main/hive.js        on-disk hive: registry, messages, router, tasks, memory
 src/main/agents.js      PTY agents, provider launch flags, Claude hooks, waking
 src/main/main.js        Electron main: hook server, router loop, git, IPC
+src/main/control.js     loopback control API used by the Claude Code plugin
+claude-plugin/          Claude Code plugin: MCP server and /hivedesk:hive command
 src/preload.js          window.hd bridge
 src/renderer/office.js  the pixel office (canvas, no image assets)
 src/renderer/app.js     UI: agent list, terminals, tasks, board, memory, ask-me, log

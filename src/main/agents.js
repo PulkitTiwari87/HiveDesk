@@ -431,4 +431,4 @@ class AgentManager extends EventEmitter {
   }
 }
 
-module.exports = { AgentManager, PROVIDERS, EFFORTS, resolveCommand, localEnv };
+module.exports = { AgentManager, PROVIDERS, EFFORTS, MODEL_RE, resolveCommand, localEnv };

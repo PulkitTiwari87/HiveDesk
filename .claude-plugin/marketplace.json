@@ -1,0 +1,12 @@
+{
+  "name": "hivedesk",
+  "owner": { "name": "Hivedesk contributors" },
+  "metadata": { "description": "Manage Hivedesk agents from Claude Code" },
+  "plugins": [
+    {
+      "name": "hivedesk",
+      "source": "./claude-plugin",
+      "description": "Manage and call your Hivedesk agents from any Claude Code chat."
+    }
+  ]
+}

@@ -13,6 +13,7 @@ const { AgentManager, PROVIDERS, resolveCommand } = require('./agents');
 const { Mirror } = require('./mirror');
 const { mergedPresets, planTeam, PRODUCTION_TEAM, RESEARCH_TEAM, WORKFLOW, PLAYBOOK } = require('./presets');
 const localmodel = require('./localmodel');
+const { startControl } = require('./control');
 const mirror = new Mirror();
 
 const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
@@ -254,8 +255,13 @@ function createWindow() {
 }
 
 // ---------------- IPC ----------------
+// Handlers are kept by channel so the control API (Claude Code plugin) runs the same code as the UI.
+const handlers = new Map();
+const handle = (channel, fn) => { handlers.set(channel, fn); ipcMain.handle(channel, fn); };
+let control = null;
+
 function registerIpc() {
-  ipcMain.handle('state:get', () => ({
+  handle('state:get', () => ({
     settings,
     hiveRoot: hive.root,
     providers: Object.fromEntries(Object.entries(PROVIDERS).map(([k, v]) => [k, { label: v.label, installed: k === 'custom' || !!resolveCommand(v.bin) }])),
@@ -269,7 +275,7 @@ function registerIpc() {
     git: gitAvailable,
   }));
   // Rename / re-role / re-model / re-manage a hired agent. Model and effort apply live (Claude); the rest on the next start.
-  ipcMain.handle('agent:update', (_e, id, p = {}) => {
+  handle('agent:update', (_e, id, p = {}) => {
     const a = hive.getAgent(id);
     if (!a || a.archived) return { ok: false, error: 'unknown agent' };
     const patch = {};
@@ -302,7 +308,7 @@ function registerIpc() {
     return { ok: true, applied: r.applied, needsRestart: restart && agents.info(id).status !== 'stopped' };
   });
   // Edit a preset template (kept in settings, so it survives restarts and applies to future hires).
-  ipcMain.handle('preset:save', (_e, id, p = {}) => {
+  handle('preset:save', (_e, id, p = {}) => {
     const base = mergedPresets({})[id];
     if (!base) return { ok: false, error: 'unknown preset' };
     const o = {};
@@ -312,7 +318,7 @@ function registerIpc() {
     writeJson(settingsFile(), settings);
     return { ok: true, presets: mergedPresets(settings.presetOverrides) };
   });
-  ipcMain.handle('preset:reset', (_e, id) => {
+  handle('preset:reset', (_e, id) => {
     const rest = { ...settings.presetOverrides };
     delete rest[id];
     settings.presetOverrides = rest;
@@ -320,7 +326,7 @@ function registerIpc() {
     return { ok: true, presets: mergedPresets(settings.presetOverrides) };
   });
   // "Build software": hire the missing production leads under the orchestrator, then hand it the brief + playbook.
-  ipcMain.handle('team:launch', (_e, { brief, cwd, wanted } = {}) => {
+  handle('team:launch', (_e, { brief, cwd, wanted } = {}) => {
     const g = hive.god();
     if (!g) return { ok: false, error: 'No orchestrator. Enable it in Settings first.' };
     if (!String(brief || '').trim()) return { ok: false, error: 'Describe what to build first.' };
@@ -338,7 +344,7 @@ function registerIpc() {
     return { ok: true, hired, floor };
   });
   // A prompt to the orchestrator: opens a session with its own floor. The orchestrator then delegates to sub-agents and sub-teams on that floor.
-  ipcMain.handle('session:start', (_e, { brief, title, cwd } = {}) => {
+  handle('session:start', (_e, { brief, title, cwd } = {}) => {
     if (!hive.god()) return { ok: false, error: 'No orchestrator. Enable it in Settings first.' };
     const text = String(brief || '').trim();
     if (!text) return { ok: false, error: 'Write the brief first.' };
@@ -347,37 +353,37 @@ function registerIpc() {
     scheduleCommit(`session ${floor.id}`);
     return { ok: true, floor, recalled };
   });
-  ipcMain.handle('floors:list', () => hive.floors());
-  ipcMain.handle('hive:lessons', () => hive.lessons().map(({ text, mtime, ...l }) => ({ ...l, mtime })));
-  ipcMain.handle('hive:lessonRead', (_e, rel) => { const l = hive.lessons().find((x) => x.rel === rel); return l ? l.text : null; }); // only known lesson files can be read
-  ipcMain.handle('agent:configure', (_e, id, patch) => {
+  handle('floors:list', () => hive.floors());
+  handle('hive:lessons', () => hive.lessons().map(({ text, mtime, ...l }) => ({ ...l, mtime })));
+  handle('hive:lessonRead', (_e, rel) => { const l = hive.lessons().find((x) => x.rel === rel); return l ? l.text : null; }); // only known lesson files can be read
+  handle('agent:configure', (_e, id, patch) => {
     const r = agents.configure(id, patch || {});
     if (r.ok) send('agents:changed');
     return r;
   });
   // Claude Code chats started anywhere (CLI, desktop app, IDE), read from its own transcripts. Hivedesk's own agents are excluded.
-  ipcMain.handle('mirror:list', () => mirror.list(new Set(hive.agents({ includeArchived: true }).map((a) => a.sessionId))));
-  ipcMain.handle('mirror:read', (_e, id, limit) => mirror.read(id, Math.min(Number(limit) || 200, 500)));
-  ipcMain.handle('agents:list', () => hive.agents().map(agentView));
-  ipcMain.handle('agent:create', async (_e, input) => {
+  handle('mirror:list', () => mirror.list(new Set(hive.agents({ includeArchived: true }).map((a) => a.sessionId))));
+  handle('mirror:read', (_e, id, limit) => mirror.read(id, Math.min(Number(limit) || 200, 500)));
+  handle('agents:list', () => hive.agents().map(agentView));
+  handle('agent:create', async (_e, input) => {
     const meta = hive.addAgent({ ...input, isGod: false });
     const r = await startAgent(meta);
     if (input.objective) hive.send({ to: meta.id, act: 'request', subject: 'Your first task', body: input.objective }, 'human');
     scheduleCommit(`hire ${meta.id}`);
     return { ...r, agent: agentView(meta) };
   });
-  ipcMain.handle('agent:start', (_e, id) => {
+  handle('agent:start', (_e, id) => {
     const a = hive.getAgent(id);
     return a ? startAgent(a, { resume: true }) : { ok: false, error: 'unknown agent' };
   });
-  ipcMain.handle('agent:fresh', (_e, id) => {
+  handle('agent:fresh', (_e, id) => {
     if (!hive.getAgent(id)) return { ok: false, error: 'unknown agent' };
     agents.stop(id);
     const meta = hive.updateAgent(id, { sessionId: crypto.randomUUID(), started: false });
     return startAgent(meta);
   });
   // KILL: permanently delete an agent: its hive folder (memory, knowledge, inbox, outbox) and its Claude Code transcript. The audit log keeps a record.
-  ipcMain.handle('agent:kill', async (_e, id) => {
+  handle('agent:kill', async (_e, id) => {
     const a = hive.getAgent(id);
     if (!a) return { ok: false, error: 'unknown agent' };
     if (a.isGod) return { ok: false, error: 'The orchestrator cannot be killed. Archive it or turn it off in Settings.' };
@@ -391,7 +397,7 @@ function registerIpc() {
     return { ...r, transcript };
   });
   // Team: hire any set of presets (research department, secret office) without sending a brief.
-  ipcMain.handle('team:hire', (_e, { wanted, cwd } = {}) => {
+  handle('team:hire', (_e, { wanted, cwd } = {}) => {
     const presets = mergedPresets(settings.presetOverrides);
     const list = (Array.isArray(wanted) ? wanted : []).filter((x) => presets[x]);
     if (!list.length) return { ok: false, error: 'Nothing to hire.' };
@@ -401,14 +407,14 @@ function registerIpc() {
     return { ok: true, hired };
   });
   // Knowledge base: notes the human curates per agent (hive/agents/<id>/knowledge).
-  ipcMain.handle('kb:list', (_e, id) => (hive.getAgent(id) ? hive.kbList(id) : []));
-  ipcMain.handle('kb:read', (_e, id, name) => (hive.getAgent(id) ? hive.kbRead(id, name) : null));
-  ipcMain.handle('kb:write', (_e, id, name, text) => { const r = hive.kbWrite(id, name, text); if (r.ok) scheduleCommit(`knowledge ${id}`); return r; });
-  ipcMain.handle('kb:delete', (_e, id, name) => hive.kbDelete(id, name));
-  ipcMain.handle('kb:open', (_e, id) => (hive.getAgent(id) ? shell.openPath(hive.kbDir(id)) : ''));
+  handle('kb:list', (_e, id) => (hive.getAgent(id) ? hive.kbList(id) : []));
+  handle('kb:read', (_e, id, name) => (hive.getAgent(id) ? hive.kbRead(id, name) : null));
+  handle('kb:write', (_e, id, name, text) => { const r = hive.kbWrite(id, name, text); if (r.ok) scheduleCommit(`knowledge ${id}`); return r; });
+  handle('kb:delete', (_e, id, name) => hive.kbDelete(id, name));
+  handle('kb:open', (_e, id) => (hive.getAgent(id) ? shell.openPath(hive.kbDir(id)) : ''));
   // Optional local model (Ollama). Nothing starts until it is enabled and an agent uses it.
-  ipcMain.handle('local:status', async () => ({ cfg: settings.localModel, ...(await localmodel.status(settings.localModel)) }));
-  ipcMain.handle('local:save', (_e, n = {}) => {
+  handle('local:status', async () => ({ cfg: settings.localModel, ...(await localmodel.status(settings.localModel)) }));
+  handle('local:save', (_e, n = {}) => {
     const cur = settings.localModel;
     let baseUrl = cur.baseUrl;
     try { const u = new URL(String(n.baseUrl || cur.baseUrl)); if (['127.0.0.1', 'localhost', '[::1]'].includes(u.hostname) && /^https?:$/.test(u.protocol)) baseUrl = u.origin; } catch { /* keep the old one */ }
@@ -418,13 +424,13 @@ function registerIpc() {
     writeJson(settingsFile(), settings);
     return { ok: true, cfg: settings.localModel };
   });
-  ipcMain.handle('local:setup', async () => {
+  handle('local:setup', async () => {
     const r = await localmodel.setup(settings.localModel, app.getPath('userData'), (line) => send('local:log', line));
     return r;
   });
-  ipcMain.handle('local:check', () => localmodel.toolCheck(settings.localModel));
+  handle('local:check', () => localmodel.toolCheck(settings.localModel));
   // Secret office: the human approves (and picks who implements) or rejects a held proposal.
-  ipcMain.handle('secret:decide', (_e, { file, decision, to, note } = {}) => {
+  handle('secret:decide', (_e, { file, decision, to, note } = {}) => {
     const msg = hive.unread('human').find((m) => m._file === file);
     if (!msg || !msg.secret) return { ok: false, error: 'That proposal is no longer pending.' };
     let target = null;
@@ -441,19 +447,19 @@ function registerIpc() {
     scheduleCommit('secret office decision');
     return { ok: true };
   });
-  ipcMain.handle('agent:stop', (_e, id) => { agents.stop(id); return { ok: true }; });
-  ipcMain.handle('agent:remove', (_e, id) => {
+  handle('agent:stop', (_e, id) => { agents.stop(id); return { ok: true }; });
+  handle('agent:remove', (_e, id) => {
     agents.forget(id);
     hive.archiveAgent(id);
     scheduleCommit(`archive ${id}`);
     return { ok: true };
   });
-  ipcMain.handle('agent:type', (_e, id, text) => agents.type(id, text));
+  handle('agent:type', (_e, id, text) => agents.type(id, text));
   ipcMain.on('pty:write', (_e, id, data) => agents.write(id, data));
   ipcMain.on('pty:resize', (_e, id, cols, rows) => agents.resize(id, cols, rows));
-  ipcMain.handle('pty:replay', (_e, id) => agents.replay(id));
+  handle('pty:replay', (_e, id) => agents.replay(id));
 
-  ipcMain.handle('hive:send', (_e, msg) => {
+  handle('hive:send', (_e, msg) => {
     const d = hive.send(msg, 'human');
     d.forEach(({ msg: m, to }) => {
       send('hive:message', { id: m.id, from: 'human', to, act: m.act, subject: m.subject });
@@ -462,21 +468,21 @@ function registerIpc() {
     scheduleCommit('human message');
     return d.length;
   });
-  ipcMain.handle('hive:tasks', () => hive.tasks());
-  ipcMain.handle('hive:saveTasks', (_e, t) => { hive.saveTasks(t); scheduleCommit('tasks'); return true; });
-  ipcMain.handle('hive:board', () => hive.board());
-  ipcMain.handle('hive:saveBoard', (_e, t) => { hive.saveBoard(t); scheduleCommit('board'); return true; });
-  ipcMain.handle('hive:log', (_e, n) => hive.readLog(n || 300));
-  ipcMain.handle('hive:memory', (_e, id) => hive.memory(id));
-  ipcMain.handle('hive:searchMemory', (_e, q) => hive.searchMemory(q));
-  ipcMain.handle('hive:human', () => hive.unread('human'));
-  ipcMain.handle('hive:humanDone', (_e, file) => hive.markDone('human', file));
-  ipcMain.handle('open:path', (_e, p) => shell.openPath(p || hive.root));
-  ipcMain.handle('pick:folder', async () => {
+  handle('hive:tasks', () => hive.tasks());
+  handle('hive:saveTasks', (_e, t) => { hive.saveTasks(t); scheduleCommit('tasks'); return true; });
+  handle('hive:board', () => hive.board());
+  handle('hive:saveBoard', (_e, t) => { hive.saveBoard(t); scheduleCommit('board'); return true; });
+  handle('hive:log', (_e, n) => hive.readLog(n || 300));
+  handle('hive:memory', (_e, id) => hive.memory(id));
+  handle('hive:searchMemory', (_e, q) => hive.searchMemory(q));
+  handle('hive:human', () => hive.unread('human'));
+  handle('hive:humanDone', (_e, file) => hive.markDone('human', file));
+  handle('open:path', (_e, p) => shell.openPath(p || hive.root));
+  handle('pick:folder', async () => {
     const r = await dialog.showOpenDialog(win, { properties: ['openDirectory', 'createDirectory'] });
     return r.canceled ? null : r.filePaths[0];
   });
-  ipcMain.handle('settings:save', (_e, next) => {
+  handle('settings:save', (_e, next) => {
     const workspaceChanged = !!next.workspace && next.workspace !== settings.workspace;
     settings = { ...settings, ...next };
     fs.mkdirSync(path.dirname(settingsFile()), { recursive: true });
@@ -496,11 +502,17 @@ if (!app.requestSingleInstanceLock()) {
     boot();
     registerIpc();
     createWindow();
+    control = await startControl({
+      call: (channel, ...args) => handlers.get(channel)(null, ...args),
+      hive: () => hive,
+      onChange: () => { send('agents:changed'); scheduleCommit('change from Claude Code'); },
+    }).catch((e) => { console.error('control API', e); return null; });
   });
   app.on('window-all-closed', () => app.quit());
   app.on('before-quit', () => {
     shutdownHive();
     clearTimeout(commitTimer);
     if (hookServer) hookServer.close();
+    if (control) control.close();
   });
 }
