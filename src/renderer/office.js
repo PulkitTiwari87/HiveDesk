@@ -26,6 +26,18 @@
   const STATUS_COLOR = { working: '#2fa84f', idle: '#3b82f6', waiting: '#f2a900', starting: '#a855f7', exited: '#e5484d', error: '#e5484d', stopped: '#9a9a9f' };
   const STATUS_LABEL = { working: 'Working', idle: 'Idle', waiting: 'Needs you', starting: 'Starting', exited: 'Exited', stopped: 'Stopped', error: 'Error' };
 
+  // One look per floor. "classic" is the lobby (today's beige office); every session gets the next theme in the list.
+  const THEMES = {
+    classic: { tileA: '#dfd3ba', tileB: '#e6dbc4', dark: '#cbbd9f', light: '#efe6d2', wall: '#f4ecdc', band: '#e4d8bf', edge: '#a8957a', hall: '#d9ccb0', roomFill: '#ebe1cb', roomLine: '#6b5a45', head: '#fbf3df', sky: '#9bd3f2', sky2: '#bfe5f9', frame: '#4b6b82', label: '#3a2f26' },
+    loft: { tileA: '#c8a27a', tileB: '#d2ad85', dark: '#a9825c', light: '#e0c19f', wall: '#b9694e', band: '#a05a42', edge: '#6e3a2a', hall: '#bf996f', roomFill: '#e8d6bd', roomLine: '#6b4a33', head: '#f3e3c8', sky: '#f2b56b', sky2: '#f9d7a1', frame: '#5a3a28', label: '#3a2f26', brick: true },
+    lab: { tileA: '#dbe9ec', tileB: '#e6f1f3', dark: '#b9d0d5', light: '#f6fbfc', wall: '#eaf4f5', band: '#d3e6e9', edge: '#8fb0b7', hall: '#cbdfe3', roomFill: '#e9f4f5', roomLine: '#4d6d75', head: '#f6fcfd', sky: '#a8e0f0', sky2: '#d2f1f9', frame: '#3f6670', label: '#23424a' },
+    studio: { tileA: '#e0d6ec', tileB: '#e9e1f2', dark: '#c6b8d9', light: '#f4effa', wall: '#f1eaf8', band: '#e0d4ee', edge: '#a493bd', hall: '#d6cae6', roomFill: '#efe8f7', roomLine: '#5d4d78', head: '#f8f3fc', sky: '#c9b6f0', sky2: '#e0d3f8', frame: '#54457a', label: '#3b2f55' },
+    garden: { tileA: '#cfe0c2', tileB: '#d9e8cd', dark: '#b3c9a3', light: '#e8f3df', wall: '#eef5e4', band: '#dbe8cc', edge: '#8aa476', hall: '#c4d7b5', roomFill: '#e6f0da', roomLine: '#4f6a40', head: '#f3f9ea', sky: '#9fdcf2', sky2: '#c5eefa', frame: '#3f6a4a', label: '#2f4a28' },
+    night: { tileA: '#2f3550', tileB: '#363c5a', dark: '#262b42', light: '#454c6e', wall: '#242941', band: '#1d2136', edge: '#12152a', hall: '#2a2f48', roomFill: '#3a4160', roomLine: '#12152a', head: '#4a5276', sky: '#0f1530', sky2: '#1a2347', frame: '#0b0e20', label: '#e8ecff', night: true },
+    sunset: { tileA: '#e9cdb8', tileB: '#f0d7c4', dark: '#d3b39a', light: '#f8e6d8', wall: '#f6dccb', band: '#eec3a8', edge: '#c08a6c', hall: '#e0c0a8', roomFill: '#f3dfd0', roomLine: '#7a4a38', head: '#fbeadf', sky: '#f79d6a', sky2: '#fcc78f', frame: '#7a4a38', label: '#4a2a20' },
+  };
+  let theme = 'classic';
+
   const hash = (s) => { let h = 7; for (const ch of String(s)) h = (h * 33 + ch.charCodeAt(0)) >>> 0; return h; };
   const rand = (a, b) => a + Math.random() * (b - a);
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -254,6 +266,7 @@
   function sync(list, extra = {}) {
     agents = list;
     humanAsks = extra.asks || 0;
+    theme = THEMES[extra.theme] ? extra.theme : 'classic';
     relayout();
 
     const seen = new Set(['human']);
@@ -280,7 +293,7 @@
     });
     for (const id of [...chars.keys()]) if (!seen.has(id)) chars.delete(id);
     renderAsks();
-    if (!active) draw();
+    draw(); // repaint now: a floor switch must not wait for the next animation frame (paused while the window is hidden)
   }
 
   // ---------- permission cards ----------
@@ -346,24 +359,27 @@
     const fb = (col, x, y, w, h) => { b.fillStyle = col; b.fillRect(x, y, w, h); };
     const box2 = (x, y, w, h, fill, line = OUT) => { fb(line, x, y, w, h); fb(fill, x + 1, y + 1, w - 2, h - 2); };
     // floor: beige tiles with speckles
-    fb('#dfd3ba', 0, 0, W, H);
-    for (let y = 28; y < H; y += 16) for (let x = 0; x < W; x += 16) if (((x + y) / 16) % 2 === 0) fb('#e6dbc4', x, y, 16, 16);
+    const T = THEMES[theme] || THEMES.classic;
+    fb(T.tileA, 0, 0, W, H);
+    for (let y = 28; y < H; y += 16) for (let x = 0; x < W; x += 16) if (((x + y) / 16) % 2 === 0) fb(T.tileB, x, y, 16, 16);
     let seed = 12345;
     const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
-    for (let i = 0; i < W * H / 40; i++) { const x = Math.floor(rnd() * W), y = 29 + Math.floor(rnd() * (H - 29)); fb(rnd() < 0.5 ? '#cbbd9f' : '#efe6d2', x, y, 1, 1); }
-    fb('#cdbf9f', CORR_X + 5, 28, 1, H - 28);
+    for (let i = 0; i < W * H / 40; i++) { const x = Math.floor(rnd() * W), y = 29 + Math.floor(rnd() * (H - 29)); fb(rnd() < 0.5 ? T.dark : T.light, x, y, 1, 1); }
+    fb(T.dark, CORR_X + 5, 28, 1, H - 28);
     // wall
-    fb('#f4ecdc', 0, 0, W, 28);
-    fb('#e4d8bf', 0, 20, W, 8);
-    fb('#a8957a', 0, 26, W, 2);
-    fb('#7b6a53', 0, 28, W, 1);
+    fb(T.wall, 0, 0, W, 28);
+    fb(T.band, 0, 20, W, 8);
+    if (T.brick) for (let y = 2; y < 20; y += 4) { fb(T.edge, 0, y, W, 1); for (let x = (y / 4) % 2 ? 0 : 8; x < W; x += 16) fb(T.edge, x, y - 3, 1, 3); } // brick courses
+    fb(T.edge, 0, 26, W, 2);
+    fb(T.roomLine, 0, 28, W, 1);
     // windows with sky and clouds
     for (let i = 0, n = Math.max(2, Math.floor((CORR_X - 50) / 52)); i < n; i++) {
       const x = 14 + i * 52;
-      box2(x - 1, 3, 38, 21, '#9bd3f2', '#4b6b82');
-      fb('#bfe5f9', x + 1, 5, 34, 7);
-      fb('#ffffff', x + 6 + (i % 3) * 5, 8, 8, 2); fb('#ffffff', x + 9 + (i % 3) * 5, 7, 5, 1);
-      fb('#4b6b82', x + 17, 4, 2, 19); fb('#4b6b82', x, 13, 36, 1);
+      box2(x - 1, 3, 38, 21, T.sky, T.frame);
+      fb(T.sky2, x + 1, 5, 34, 7);
+      if (T.night) { for (let s = 0; s < 6; s++) fb('#ffffff', x + 3 + ((s * 13 + i * 7) % 31), 5 + ((s * 5 + i * 3) % 14), 1, 1); fb('#f6e7a8', x + 28, 6, 4, 4); fb(T.sky2, x + 30, 6, 3, 3); } // stars and a moon
+      else { fb('#ffffff', x + 6 + (i % 3) * 5, 8, 8, 2); fb('#ffffff', x + 9 + (i % 3) * 5, 7, 5, 1); }
+      fb(T.frame, x + 17, 4, 2, 19); fb(T.frame, x, 13, 36, 1);
     }
     // whiteboard
     const wbx = CORR_X - 44;
@@ -405,15 +421,15 @@
     }
     b.restore();
     // rooms: tinted floor, walls, a header band for the name, and a doorway onto the hallway
-    for (const bnd of L.bands) fb('#d9ccb0', 4, bnd.y + bnd.h + 3, CORR_X + 2, HALL - 6);
+    for (const bnd of L.bands) fb(T.hall, 4, bnd.y + bnd.h + 3, CORR_X + 2, HALL - 6);
     for (const r of L.rooms) {
-      box2(r.x, r.y, r.w, r.h, r.secret ? '#d9d2e6' : '#ebe1cb', r.secret ? '#2e2a40' : '#6b5a45');
+      box2(r.x, r.y, r.w, r.h, r.secret ? '#d9d2e6' : T.roomFill, r.secret ? '#2e2a40' : T.roomLine);
       b.globalAlpha = r.secret ? 0.3 : 0.18; fb(r.color, r.x + 1, r.y + HEAD, r.w - 2, r.h - HEAD - 1);
-      b.globalAlpha = 1; fb(r.secret ? '#4b3f6b' : '#fbf3df', r.x + 1, r.y + 1, r.w - 2, HEAD - 2);
+      b.globalAlpha = 1; fb(r.secret ? '#4b3f6b' : T.head, r.x + 1, r.y + 1, r.w - 2, HEAD - 2);
       b.globalAlpha = r.secret ? 0 : 0.45; fb(r.color, r.x + 1, r.y + 1, r.w - 2, HEAD - 2);
-      b.globalAlpha = 1; fb(r.secret ? '#2e2a40' : '#6b5a45', r.x + 1, r.y + HEAD - 1, r.w - 2, 1);
+      b.globalAlpha = 1; fb(r.secret ? '#2e2a40' : T.roomLine, r.x + 1, r.y + HEAD - 1, r.w - 2, 1);
       if (r.secret) { fb('#f6c445', r.x + r.w - 15, r.y + 8, 8, 6); fb('#2e2a40', r.x + r.w - 13, r.y + 4, 4, 5); fb('#4b3f6b', r.x + r.w - 12, r.y + 6, 2, 3); } // a padlock on the sign
-      fb('#ebe1cb', r.x + 1, r.y + r.h - 1, 10, 1); fb('#6b5a45', r.x + 11, r.y + r.h - 2, 1, 2); // doorway above the hallway
+      fb(T.roomFill, r.x + 1, r.y + r.h - 1, 10, 1); fb(T.roomLine, r.x + 11, r.y + r.h - 2, 1, 2); // doorway above the hallway
     }
     // your office: bookshelf, sofa and a plant beside your desk
     const you = L.rooms[0], cx1 = you.x + PAD + CELL_W, t1 = you.y + HEAD;
@@ -512,7 +528,7 @@
       let label = r.name;
       const maxW = r.w * S - 8 * dpr;
       while (label.length > 3 && g.measureText(label).width > maxW) label = label.slice(0, -2) + '…';
-      g.fillStyle = r.secret ? '#ffffff' : '#3a2f26';
+      g.fillStyle = r.secret ? '#ffffff' : (THEMES[theme] || THEMES.classic).label;
       g.fillText(label, X(r.x + r.w / 2 - (r.secret ? 4 : 0)), Y(r.y + 9) + dpr * 0.5);
     }
     const n = agents.length + 1;
@@ -630,13 +646,15 @@
     }
     S = chosen;
     const next = layout(rooms, Math.floor(cw / S));
-    const sig = `${S}|${next.ww}|${rooms.map((x) => `${x.key}:${x.name}:${x.slots}:${x.x},${x.y},${x.w},${x.h}`).join(';')}`;
+    const sig = `${S}|${next.ww}|${theme}|${rooms.map((x) => `${x.key}:${x.name}:${x.slots}:${x.x},${x.y},${x.w},${x.h}`).join(';')}`;
     if (!graph || sig !== L.sig) {
       L = { ...next, sig };
       buildGraph();
       for (const c of chars.values()) { // positions belong to the old layout
         const key = c.moving ? c.target : c.node;
-        place(c, graph.nodes[key] ? key : `s${c.slot}`);
+        const at = graph.nodes[key] ? key : graph.nodes[`s${c.slot}`] ? `s${c.slot}` : null;
+        if (at) place(c, at);
+        else { c.moving = false; c.path = []; c.node = ''; } // its desk is gone (another floor or a removed agent): sync() reseats or drops it
       }
     }
     const pw = Math.round((cssW || 800) * dpr), ph = Math.max(Math.round((cssH || 600) * dpr), Math.ceil(H * S)); // taller than the view = scrolls

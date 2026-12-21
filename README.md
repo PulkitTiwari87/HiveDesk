@@ -158,6 +158,17 @@ Status: Implemented. Skill names that are not installed on your machine are skip
 ### Rooms on the floor
 The pixel office is rooms joined by hallways: **Your office** (desk, bookshelf, sofa), the orchestrator's office, one room per team (Product & Design, Engineering, Security, Deployment, Research Dept, General) and the locked **Secret office**. A room is a lead plus everyone under them, so the layout follows the real reporting lines. Waiting agents walk into your office to ask you.
 
+### Sessions get their own floor
+Every brief you give the orchestrator (right panel, **new floor** ticked, or **Assemble team & start** on the Team tab) opens a **session** with its own **floor**. The orchestrator works on all floors; the sub-teams and workers it dispatches to appear on the floor of that session, because it tags every dispatch and spawn request with the floor id. Each floor has its own look (loft, lab, studio, garden, night, sunset); the floor bar above the office switches between them and the **Lobby** shows everyone. Status: Implemented. Which floor a worker lands on is decided by the orchestrator following its prompt, so check the floor bar if a worker shows up in the Lobby only.
+
+### Learning from past sessions without spending tokens
+Modelled on how Hermes-style agent harnesses keep learning (a small curated memory in the prompt, reusable know-how loaded only on demand, searchable history), using plain files and no extra dependencies:
+- **Bounded memory:** each agent's `memory.md` goes into its prompt as a snapshot capped at 3,000 characters (the newest part). Agents are told to merge and replace facts rather than append forever.
+- **Lessons:** after a non-trivial task an agent writes one short `agents/<id>/lessons/<slug>.md` (title, when it applies, steps and gotchas). Prompts carry only a one-line index of the newest 20 lessons in the hive; an agent opens a lesson only when it matches.
+- **Recall at session start:** when you brief the orchestrator, Hivedesk matches the brief against past lessons by keyword (no model call) and appends the top 3 as one-liners with their paths.
+- **Memory tab:** shows memory size against the cap, lists every lesson, and searches memories and lessons.
+Status: Implemented. Lessons are written by the agents themselves, so the hive starts with none and improves as sessions finish.
+
 ### Kill, knowledge base, research department, secret office
 - **Kill** (Terminal header and org chart; never the orchestrator) permanently deletes an agent: its hive folder (memory, knowledge, inbox, outbox) and its own Claude Code transcript, after a confirmation. The activity log and the hive's git history keep a trace. **Archive** stays the non-destructive option.
 - **Knowledge tab:** per-agent notes (`hive/agents/<id>/knowledge/*.md|txt`) you write and edit. Every agent's prompt points at its folder.

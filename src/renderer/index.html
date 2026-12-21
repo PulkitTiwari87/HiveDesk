@@ -47,6 +47,7 @@
       </nav>
 
       <section class="tab active" id="tab-floor">
+        <div class="floorbar" id="floorbar"></div>
         <div class="floor" id="floor"></div>
       </section>
 
@@ -153,7 +154,9 @@
           <button id="memSearch">Search</button>
         </div>
         <div id="memResults" class="mem-results"></div>
+        <div class="hint" id="memUsage"></div>
         <pre id="memText" class="doc"></pre>
+        <div id="lessonList" class="mem-results"></div>
       </section>
 
       <section class="tab" id="tab-ask">
@@ -170,6 +173,7 @@
         <div class="side-title">Brief <span id="godName">the orchestrator</span></div>
         <textarea id="briefText" placeholder="Tell your orchestrator what you want done. Ctrl+Enter to send."></textarea>
         <div class="brief-actions">
+          <label title="Every new brief gets its own floor in the office. Untick to talk to the orchestrator inside the current session."><input type="checkbox" id="briefNewFloor" checked> new floor</label>
           <label><input type="checkbox" id="briefAsMessage"> as inbox message</label>
           <button class="primary" id="briefSend">Send</button>
         </div>

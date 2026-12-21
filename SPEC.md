@@ -25,6 +25,12 @@ Pixi office (we draw a small canvas office instead: `src/renderer/office.js`, re
 MemPalace vector memory (we do plain-text search over every `memory.md`), Monaco IDE,
 telemetry, cost ledger, circuit breaker beyond the hop cap.
 
+## Floors and learning memory (added after v0.1)
+
+**Floors.** A session is one brief to the orchestrator and owns a floor (`hive/floors.json`: `id`, `n`, `title`, `theme`, `cwd`, `createdAt`). Agents carry `floors: [id]` in `registry.json` (not `sessionId`, which is the Claude CLI session). A message or spawn request with a valid `floor` puts its sender and recipients on that floor; replies inherit the floor of the request; a worker joins its non-orchestrator manager's floors. Unknown floor ids are ignored. The secret office never joins a floor. The renderer filters the roster per floor and `office.js` draws one theme per floor; the Lobby shows everyone.
+
+**Learning without replaying history.** Same idea as Hermes-style harnesses (curated memory in the prompt, reusable skills loaded on demand, searchable history), implemented with files only: `memory.md` is injected capped at `MEMORY_MAX` (3,000 chars, newest part); lessons are `agents/<id>/lessons/<slug>.md` written by the agents, listed in the prompt as at most `LESSON_INDEX_MAX` (20) one-line entries; `recallLessons()` ranks lessons against a new brief by keyword overlap (title/description weigh more than body) and the top 3 are appended to the session brief. No LLM call, embeddings or new dependency. Agents write only inside their own folder, so lessons stay per agent and are shared by reading.
+
 ## Providers
 
 `claude` (full hive citizen: system-prompt injection, hooks, resumable `--session-id`),

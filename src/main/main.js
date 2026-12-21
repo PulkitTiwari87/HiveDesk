@@ -8,7 +8,7 @@ const path = require('node:path');
 const http = require('node:http');
 const crypto = require('node:crypto');
 const { execFile } = require('node:child_process');
-const { Hive, readJson, writeJson } = require('./hive');
+const { Hive, MEMORY_MAX, readJson, writeJson } = require('./hive');
 const { AgentManager, PROVIDERS, resolveCommand } = require('./agents');
 const { Mirror } = require('./mirror');
 const { mergedPresets, planTeam, PRODUCTION_TEAM, RESEARCH_TEAM, WORKFLOW, PLAYBOOK } = require('./presets');
@@ -125,8 +125,25 @@ async function startAgent(meta, opts) {
   return agents.start(meta, opts);
 }
 
+// A session is one brief to the orchestrator and gets its own floor in the office. The orchestrator works on every floor.
+function newFloor(brief, title, cwd) {
+  const f = hive.createFloor({ title: title || String(brief).trim().split('\n')[0], cwd });
+  hive.joinFloor(hive.god().id, f.id);
+  return f;
+}
+// Send the brief to the orchestrator with the floor id and the few past lessons that match it (keyword recall, one line each, no history replay).
+function briefGod(floor, subject, text) {
+  const g = hive.god();
+  const lessons = hive.recallLessons(text, 3);
+  const recall = lessons.length ? `\n\nLessons from past sessions that look relevant (open one only if it helps; give the path to the worker it helps):\n${lessons.map((l) => `- ${l.rel}: ${l.title}${l.desc ? ` | ${l.desc}` : ''}`).join('\n')}` : '';
+  hive.send({ to: g.id, act: 'request', floor: floor.id, subject, body: `SESSION ${floor.n}, floor "${floor.id}". Put "floor":"${floor.id}" on every dispatch and spawn request for this work.\n\n${text}${recall}` }, 'human');
+  agents.maybeWake(g.id);
+  send('agents:changed');
+  return lessons.length;
+}
+
 // Hire the presets in `wantList` that are not hired yet (managers first); `reportsTo` falls back to the orchestrator.
-function hirePresets(wantList, dir) {
+function hirePresets(wantList, dir, floor) {
   const g = hive.god();
   const presets = mergedPresets(settings.presetOverrides);
   const idOf = new Map(hive.agents().filter((a) => a.presetId).map((a) => [a.presetId, a.id]));
@@ -135,7 +152,7 @@ function hirePresets(wantList, dir) {
     let mgr = h.reportsTo;
     if (String(mgr).startsWith('preset:')) mgr = idOf.get(mgr.slice(7)) || (g && g.id); // manager not in this batch
     const { id: _templateId, ...tpl } = presets[h.presetId]; // never reuse the template id: addAgent would overwrite an archived agent with it
-    const meta = hive.addAgent({ ...tpl, presetId: h.presetId, reportsTo: mgr, cwd: dir });
+    const meta = hive.addAgent({ ...tpl, presetId: h.presetId, reportsTo: mgr, cwd: dir, floor });
     idOf.set(h.presetId, meta.id);
     startAgent(meta);
     hired.push(meta.name);
@@ -198,9 +215,10 @@ function spawnTick() {
       cwd: req.cwd || settings.workspace,
       command: req.command || '',
       reportsTo: req.reportsTo, // validated by the hive: unknown or looping managers fall back to god
+      floor: req.floor, // unknown floors are ignored; without one the worker joins its manager's floors
     });
     const g = hive.god();
-    hive.send({ to: meta.id, act: 'request', subject: 'Your assignment', body: String(req.objective) }, g ? g.id : 'human');
+    hive.send({ to: meta.id, act: 'request', floor: req.floor, subject: 'Your assignment', body: String(req.objective) }, g ? g.id : 'human');
     startAgent(meta).then((r) => {
       spawning.delete(file);
       hive.finishSpawnRequest(file, r.ok, r.error);
@@ -242,6 +260,8 @@ function registerIpc() {
     hiveRoot: hive.root,
     providers: Object.fromEntries(Object.entries(PROVIDERS).map(([k, v]) => [k, { label: v.label, installed: k === 'custom' || !!resolveCommand(v.bin) }])),
     agents: hive.agents().map(agentView),
+    floors: hive.floors(),
+    memoryMax: MEMORY_MAX,
     presets: mergedPresets(settings.presetOverrides),
     productionTeam: PRODUCTION_TEAM,
     researchTeam: RESEARCH_TEAM,
@@ -307,16 +327,29 @@ function registerIpc() {
     const presets = mergedPresets(settings.presetOverrides);
     const wantList = (Array.isArray(wanted) && wanted.length ? wanted : PRODUCTION_TEAM).filter((x) => presets[x] && !presets[x].secret);
     const dir = cwd || settings.workspace;
-    const { hired, idOf } = hirePresets(wantList, dir);
+    const floor = newFloor(brief, '', dir); // every build is a session: its team works on its own floor
+    const { hired, idOf } = hirePresets(wantList, dir, floor.id);
     for (const a of hive.agents()) if (a.presetId && wantList.includes(a.presetId) && a.cwd !== dir && !hired.includes(a.name)) hive.updateAgent(a.id, { cwd: dir });
+    for (const pid of wantList) if (idOf.get(pid)) hive.joinFloor(idOf.get(pid), floor.id); // leads hired for an earlier session join this floor too
     const roster = wantList.map((pid) => idOf.get(pid)).filter(Boolean).map((id) => hive.getAgent(id)).map((a) => `- ${a.id} (${a.name}): ${a.role}; reports to ${(hive.manager(a.id) || {}).id || 'you'}`).join('\n');
-    const body = `${String(brief).trim()}\n\nProject folder: ${dir}\n\nYour team (employees, already hired and running):\n${roster}\n\n${PLAYBOOK}`;
-    hive.send({ to: g.id, act: 'request', subject: `Build: ${String(brief).trim().split('\n')[0].slice(0, 70)}`, body }, 'human');
-    agents.maybeWake(g.id);
-    send('agents:changed');
+    const text = `${String(brief).trim()}\n\nProject folder: ${dir}\n\nYour team (employees, already hired and running):\n${roster}\n\n${PLAYBOOK}`;
+    briefGod(floor, `Build: ${String(brief).trim().split('\n')[0].slice(0, 70)}`, text);
     scheduleCommit('launch team');
-    return { ok: true, hired };
+    return { ok: true, hired, floor };
   });
+  // A prompt to the orchestrator: opens a session with its own floor. The orchestrator then delegates to sub-agents and sub-teams on that floor.
+  ipcMain.handle('session:start', (_e, { brief, title, cwd } = {}) => {
+    if (!hive.god()) return { ok: false, error: 'No orchestrator. Enable it in Settings first.' };
+    const text = String(brief || '').trim();
+    if (!text) return { ok: false, error: 'Write the brief first.' };
+    const floor = newFloor(text, title, cwd || settings.workspace);
+    const recalled = briefGod(floor, `Session ${floor.n}: ${floor.title}`, text);
+    scheduleCommit(`session ${floor.id}`);
+    return { ok: true, floor, recalled };
+  });
+  ipcMain.handle('floors:list', () => hive.floors());
+  ipcMain.handle('hive:lessons', () => hive.lessons().map(({ text, mtime, ...l }) => ({ ...l, mtime })));
+  ipcMain.handle('hive:lessonRead', (_e, rel) => { const l = hive.lessons().find((x) => x.rel === rel); return l ? l.text : null; }); // only known lesson files can be read
   ipcMain.handle('agent:configure', (_e, id, patch) => {
     const r = agents.configure(id, patch || {});
     if (r.ok) send('agents:changed');

@@ -13,6 +13,12 @@ const crypto = require('node:crypto');
 
 const HOP_CAP = 8;
 const KB_MAX = 200000; // characters per knowledge note
+const MEMORY_MAX = 3000; // characters of memory.md injected into an agent's prompt (Hermes-style bounded memory)
+const LESSON_INDEX_MAX = 20; // lessons listed (title + one line) in a prompt; the bodies are opened on demand
+const LESSON_DESC_MAX = 110;
+const PROMPT_MAX = 26000; // characters: memory and lessons are only added while the whole prompt stays under this
+const FLOOR_THEMES = ['loft', 'lab', 'studio', 'garden', 'night', 'sunset']; // office.js draws one look per theme
+const STOP = new Set('the and for with that this from into your you are was were will have has had not but all can use using add new make get set per via any out its our their then than when what how why who'.split(' '));
 const ACTS = ['request', 'inform', 'propose', 'query', 'agree', 'refuse', 'done'];
 const REPLY_ACTS = ['request', 'query', 'propose'];
 
@@ -42,7 +48,9 @@ file-based. The harness is the only thing that moves messages and runs git.
 
 ## Your workspace: agents/<your-id>/
 - identity.md   who you are (read-only, the harness writes it)
-- memory.md     your long-term memory. Read it at the start of a task, append as you learn.
+- memory.md     your long-term memory, BOUNDED (about ${MEMORY_MAX} characters are loaded into your prompt).
+                Merge and replace facts to stay under the cap; do not append forever.
+- lessons/      what you learned from past tasks, one short file each (see "Lessons" below).
 - inbox/        messages addressed to you. Read them at the start of a task.
 - inbox/.done/  move a message here once you have handled it.
 - outbox/       drop messages here to send them. The harness delivers them.
@@ -59,11 +67,23 @@ Write ONE JSON file into your outbox/ (any name ending in .json):
   "subject": "one-line summary",
   "body": "the details (markdown ok)",
   "conversation": "carry this across a thread (optional)",
-  "in_reply_to": "<id of the message you are answering> (optional)"
+  "in_reply_to": "<id of the message you are answering> (optional)",
+  "floor": "<floor id of the session this work belongs to, e.g. f2> (optional)"
 }
 \`\`\`
 
 The harness fills in id, from, hops and created_at.
+
+## Floors (sessions)
+Every brief the human gives the orchestrator opens a session with its own floor in the pixel office (floors.json).
+Put the floor id on every message and spawn request that belongs to that session: the sender and the recipients
+then work on that floor. A reply to a message inherits its floor. Unknown floor ids are ignored.
+
+## Lessons (learning from past sessions without re-reading them)
+After a non-trivial task write ONE short lesson to agents/<your-id>/lessons/<slug>.md (update an existing one instead of
+duplicating): line 1 "# Title", line 2 one line saying when it applies, then 3-8 lines of steps and gotchas (what worked,
+what failed). Your prompt lists the newest ${LESSON_INDEX_MAX} lessons of the whole hive as title + one line. Open a lesson only when it
+matches the task; never load them all. The Memory tab searches every agent's memory.md and lessons.
 
 ## Rules
 - Only request, query and propose expect a reply. inform and done are terminal: do not reply to them.
@@ -78,7 +98,7 @@ The harness fills in id, from, hops and created_at.
 ## Spawning a worker (god; leads may ask god)
 Write ONE JSON file into spawn-requests/<anything>.json in the hive root:
 \`\`\`json
-{ "name": "Dwight", "role": "what this worker is for", "objective": "the task", "reportsTo": "<manager agent id, default god>", "cwd": "C:/abs/path (optional)", "provider": "claude | codex | gemini | copilot (optional)" }
+{ "name": "Dwight", "role": "what this worker is for", "objective": "the task", "reportsTo": "<manager agent id, default god>", "floor": "<floor id of the session> (optional)", "cwd": "C:/abs/path (optional)", "provider": "claude | codex | gemini | copilot (optional)" }
 \`\`\`
 The harness spawns it, delivers the objective to its inbox and moves the request to .done/ (or .failed/ with a reason).
 `;
@@ -87,6 +107,7 @@ class Hive {
   constructor(root) {
     this.root = root;
     this.hops = new Map(); // message id -> hops, used to count reply depth
+    this.msgFloor = new Map(); // message id -> floor id, so a reply stays on the floor of the request
     this.onLog = null;
   }
 
@@ -100,11 +121,16 @@ class Hive {
     fs.writeFileSync(this.p('PROTOCOL.md'), PROTOCOL_MD, 'utf8');
     if (!fs.existsSync(this.p('registry.json'))) writeJson(this.p('registry.json'), { agents: [] });
     if (!fs.existsSync(this.p('tasks.json'))) writeJson(this.p('tasks.json'), []);
+    if (!fs.existsSync(this.p('floors.json'))) writeJson(this.p('floors.json'), []);
     if (!fs.existsSync(this.p('board.md'))) fs.writeFileSync(this.p('board.md'), '# Board\n\n_The shared plan. God is the only scribe._\n', 'utf8');
     if (!fs.existsSync(this.p('log.jsonl'))) fs.writeFileSync(this.p('log.jsonl'), '', 'utf8');
     if (!fs.existsSync(this.p('.gitignore'))) fs.writeFileSync(this.p('.gitignore'), '*.tmp\nagents/*/settings.json\n', 'utf8');
     // Rebuild the hop index from history so reply depth survives restarts.
-    for (const ev of this.readLog(2000)) if (ev.type === 'message' && ev.id) this.hops.set(ev.id, ev.hops || 0);
+    for (const ev of this.readLog(2000)) {
+      if (ev.type !== 'message' || !ev.id) continue;
+      this.hops.set(ev.id, ev.hops || 0);
+      if (ev.floor) this.msgFloor.set(ev.id, ev.floor);
+    }
   }
 
   // ---------- registry ----------
@@ -147,6 +173,10 @@ class Hive {
       createdAt: new Date().toISOString(),
       archived: false,
     };
+    // Floors this agent works on. Explicit ones win; otherwise a worker joins its (non-orchestrator) manager's floors.
+    const given = [].concat(input.floors || input.floor || []).filter((f) => this.getFloor(f));
+    const boss = reg.agents.find((a) => a.id === meta.reportsTo);
+    meta.floors = meta.secret ? [] : given.length ? [...new Set(given)] : (boss && !boss.isGod && boss.floors ? [...boss.floors] : []);
     reg.agents = reg.agents.filter((a) => a.id !== meta.id);
     reg.agents.push(meta);
     this.saveRegistry(reg);
@@ -252,15 +282,82 @@ class Hive {
   }
   kbDelete(id, name) { const n = this.kbName(name); try { if (n) fs.unlinkSync(path.join(this.kbDir(id), n)); return !!n; } catch { return false; } }
 
+  // ---------- floors: one per session (a brief to the orchestrator) ----------
+  floors() { const f = readJson(this.p('floors.json'), []); return Array.isArray(f) ? f : []; }
+  getFloor(id) { return id ? this.floors().find((f) => f.id === id) || null : null; }
+  createFloor({ title, cwd } = {}) {
+    const all = this.floors();
+    const n = all.length + 1;
+    const floor = {
+      id: `f${n}`, n, title: String(title || '').trim().replace(/\s+/g, ' ').slice(0, 60) || `Session ${n}`,
+      theme: FLOOR_THEMES[(n - 1) % FLOOR_THEMES.length], cwd: cwd || '', createdAt: new Date().toISOString(),
+    };
+    all.push(floor);
+    writeJson(this.p('floors.json'), all);
+    this.log({ type: 'floor-created', floor: floor.id, title: floor.title, theme: floor.theme });
+    return floor;
+  }
+  /** Put an agent on a floor (an agent can work on several). Unknown floors, agents and the secret office are ignored. */
+  joinFloor(agentId, floorId) {
+    const a = this.getAgent(agentId);
+    if (!a || a.secret || !this.getFloor(floorId)) return false;
+    if (!(a.floors || []).includes(floorId)) this.updateAgent(agentId, { floors: [...(a.floors || []), floorId] });
+    return true;
+  }
+
+  // ---------- learning: bounded memory + lessons, cheap to load, searched on demand ----------
+  /** memory.md as it goes into the prompt: at most MEMORY_MAX characters (the newest part), with a nudge to consolidate. */
+  memorySnapshot(id) {
+    const text = this.memory(id).trim();
+    if (text.length <= MEMORY_MAX) return text;
+    return `[memory.md is ${text.length} chars, over its ${MEMORY_MAX} cap: only the newest part is shown. Merge and rewrite it.]\n${text.slice(-MEMORY_MAX)}`;
+  }
+  /** Every lesson of the hive (secret office excluded), newest first. A lesson is lessons/<slug>.md: "# Title", one line on when it applies, then the steps. */
+  lessons() {
+    const out = [];
+    for (const a of this.agents({ includeArchived: true })) {
+      if (a.secret) continue;
+      const dir = path.join(this.agentDir(a.id), 'lessons');
+      let files = [];
+      try { files = fs.readdirSync(dir).filter((f) => /^[a-z0-9][a-z0-9._-]*\.md$/i.test(f)); } catch { continue; }
+      for (const f of files) {
+        let text = '', mtime = 0;
+        try { text = fs.readFileSync(path.join(dir, f), 'utf8'); mtime = fs.statSync(path.join(dir, f)).mtimeMs; } catch { continue; }
+        const lines = text.split('\n').map((l) => l.trim()).filter(Boolean);
+        out.push({
+          agent: a.id, name: a.name, file: f, rel: `agents/${a.id}/lessons/${f}`, mtime, text,
+          title: (lines[0] || f).replace(/^#+\s*/, '').slice(0, 80),
+          desc: (lines[1] || '').replace(/^[>*_\s-]+/, '').slice(0, LESSON_DESC_MAX),
+        });
+      }
+    }
+    return out.sort((x, y) => y.mtime - x.mtime);
+  }
+  lessonIndex(n = LESSON_INDEX_MAX) {
+    return this.lessons().slice(0, n).map((l) => `- ${l.rel}: ${l.title}${l.desc ? ` | ${l.desc}` : ''}`);
+  }
+  words(s) { return new Set((String(s || '').toLowerCase().match(/[a-z0-9]{3,}/g) || []).filter((w) => !STOP.has(w))); }
+  /** The lessons that best match a task description: plain keyword overlap (title/description count more than body). No LLM, no embeddings. */
+  recallLessons(query, k = 3) {
+    const q = this.words(query);
+    if (!q.size) return [];
+    return this.lessons().map((l) => {
+      const head = this.words(`${l.title} ${l.desc} ${l.file}`), body = this.words(l.text);
+      let score = 0;
+      for (const w of q) score += head.has(w) ? 3 : body.has(w) ? 1 : 0;
+      return { agent: l.agent, name: l.name, rel: l.rel, title: l.title, desc: l.desc, mtime: l.mtime, score };
+    }).filter((x) => x.score > 0).sort((a, b) => b.score - a.score || b.mtime - a.mtime).slice(0, k);
+  }
+
   ensureAgentFiles(meta) {
     const dir = this.agentDir(meta.id);
-    for (const d of ['inbox/.done', 'outbox', 'knowledge']) fs.mkdirSync(path.join(dir, d), { recursive: true });
+    for (const d of ['inbox/.done', 'outbox', 'knowledge', 'lessons']) fs.mkdirSync(path.join(dir, d), { recursive: true });
     const kb = path.join(dir, 'knowledge', 'readme.md');
     if (!fs.existsSync(kb) && !this.kbList(meta.id).length) fs.writeFileSync(kb, `# Knowledge base: ${meta.name}\n\nNotes the human curated for this agent. Add .md or .txt files here (or from the Knowledge tab).\n`, 'utf8');
     fs.writeFileSync(path.join(dir, 'identity.md'),
       `# ${meta.name} (${meta.id})\n\n- Role: ${meta.role}\n- Engine: ${meta.provider}\n- Orchestrator: ${meta.isGod ? 'yes (god)' : 'no'}\n`, 'utf8');
     const mem = path.join(dir, 'memory.md');
-    if (!fs.existsSync(mem)) fs.writeFileSync(mem, `# Memory: ${meta.name}\n\n_Append durable facts, decisions and context below._\n`, 'utf8');
+    if (!fs.existsSync(mem)) fs.writeFileSync(mem, `# Memory: ${meta.name}\n\n_Durable facts only: decisions, conventions, preferences. Keep under ${MEMORY_MAX} characters: merge and replace, do not append forever._\n`, 'utf8');
   }
 
   // ---------- prompt injected into every agent ----------
@@ -271,13 +368,19 @@ class Hive {
       `You are "${meta.name}" (agent id: ${meta.id}), an autonomous agent in a collaborating hive of AI agents. Your role: ${meta.role}.`,
       `Your private hive folder is ${dir}. The shared hive is ${this.root}. Full protocol: ${this.p('PROTOCOL.md')}.`,
       'HIVE PROTOCOL, follow it on every task:',
-      `1. At the START of a task read ${path.join(dir, 'memory.md')} and EVERY file in ${path.join(dir, 'inbox')}. After handling a message move its file into ${path.join(dir, 'inbox', '.done')}.`,
+      `1. At the START of a task read EVERY file in ${path.join(dir, 'inbox')}. After handling a message move its file into ${path.join(dir, 'inbox', '.done')}. Your memory snapshot is below, you do not need to re-read memory.md.`,
       `2. To ask another agent for something or report back, write ONE message JSON into ${path.join(dir, 'outbox')} (schema in PROTOCOL.md). NEVER write into another agent's folder.`,
       '3. When you finish work that someone requested, send them an "act":"done" message with the result.',
-      '4. Append durable facts and what you learned to memory.md.',
+      `4. MEMORY IS BOUNDED: ${path.join(dir, 'memory.md')} is loaded into your prompt up to ${MEMORY_MAX} characters. Keep it under that: durable facts only (decisions, conventions, user preferences, environment quirks). Merge and replace outdated lines instead of appending forever.`,
       `5. KNOWLEDGE BASE: ${path.join(dir, 'knowledge')} holds notes the human curated for you. List it at the start of a task and read only what is relevant.`,
+      ...(meta.secret ? [] : [`6. LESSONS (how the hive learns across sessions without re-reading them): after a non-trivial task write ONE short lesson to ${path.join(dir, 'lessons', '<slug>.md')} (update an existing one rather than duplicating): line 1 "# Title", line 2 one line saying when it applies, then 3-8 lines of steps and gotchas. Before unfamiliar work check the lesson index below and open ONLY a lesson that matches. Never load them all.`]),
       `Current roster: ${roster || 'just you'}. The live roster is always in ${this.p('registry.json')}.`,
     ];
+    const learn = []; // memory snapshot, then lesson index: added last, and only while the prompt stays under PROMPT_MAX
+    const mem = this.memorySnapshot(meta.id);
+    if (mem.split('\n').some((l) => l.trim() && !/^[#_]/.test(l.trim()))) learn.push([`MEMORY SNAPSHOT (memory.md, ${Math.min(this.memory(meta.id).trim().length, MEMORY_MAX)}/${MEMORY_MAX} chars):`, mem]);
+    const idx = meta.secret ? [] : this.lessonIndex();
+    if (idx.length) learn.push([`LESSON INDEX (newest ${idx.length}; paths are under ${this.root}):`, ...idx]);
     if (meta.isGod) {
       lines.push(
         'You are the GOD / ORCHESTRATOR of this hive. Your job is to ORCHESTRATE, not to implement.',
@@ -285,6 +388,7 @@ class Hive {
         '(2) DELEGATE: break the human\'s requests into tasks and dispatch them to agents via messages. Prefer an existing agent whose role fits; spawn a worker (spawn-requests/, see PROTOCOL.md) only when none fits.',
         'Write each dispatch as a contract: OBJECTIVE, OUTPUT, TOOLS/REFERENCES, BOUNDARIES + definition of done. Pass file paths, not pasted content.',
         `(3) You are the sole scribe of ${this.p('board.md')} and keep ${this.p('tasks.json')} accurate (set "assignee" when you dispatch).`,
+        'SESSIONS AND FLOORS: every brief from the human is a session with its own floor in the office; its id arrives as "floor" in the brief. Put that "floor" on every dispatch message and every spawn request for that session so its sub-teams show up on that floor. Prefer the sub-team leads already on the floor. The brief also lists lessons from past sessions that look relevant: pass their paths to the workers they help, do not paste them.',
         'Escalate to the human (a message "to":"human") only for destructive actions, spending money, scope changes or unresolvable conflicts.',
         'CHAIN OF COMMAND: you report to the human, like a manager reports to their senior. Every other agent is your employee (or an employee of one of your managers) and reports up to you. Collect their reports, then send the human short status reports ("to":"human", "act":"inform", subject starting "Report:") at milestones, when blocked, and when done: done / in progress / risks / what you need from them.'
       );
@@ -299,6 +403,7 @@ class Hive {
         : `CHAIN OF COMMAND: you report to ${boss ? `${boss.id} (${boss.name})` : 'the orchestrator'}. Send status updates and your "done" message there. Peers may message you directly for collaboration; escalate ambiguous, cross-cutting or sign-off questions to your manager, and to "god" (the orchestrator) when your manager cannot decide.`);
       if (meta.secret) lines.push('SECRET OFFICE: you work privately for the human. Other agents cannot see you, and anything you send to another agent is delivered to the human instead. Research and plan; write findings and proposals to the human as act:"propose" (subject starting "Proposal:"), listing the exact tasks and which role should do each. Only the human can approve work: implementers start only after the human confirms.');
       if (staff.length) lines.push(`Your direct reports: ${staff.map((a) => `${a.id} (${a.name})`).join(', ')}. Delegate to them by message and consolidate their reports for your manager.`);
+      lines.push('FLOORS: when a message you received carries a "floor" id, put the same "floor" on the messages and spawn requests you send about that work.');
       if (meta.lead) lines.push('You are a LEAD for your function. If your lane is overloaded, ask "god" for a worker: write a spawn request (see PROTOCOL.md) with "reportsTo": "' + meta.id + '".');
     }
     // The secret office runs on a small local model with a small context: it gets the one-line version.
@@ -309,6 +414,11 @@ class Hive {
     ]));
     if (meta.instructions) lines.push('STANDING INSTRUCTIONS FOR YOUR ROLE:', meta.instructions);
     lines.push('Env vars available: AGENT_ID, AGENT_NAME, HIVE_ROOT, AGENT_DIR.');
+    let total = lines.join('\n').length;
+    for (const block of learn) { // the prompt is one command-line argument (Windows allows about 32k): never let memory or lessons push a spawn over it
+      const n = block.join('\n').length + 1;
+      if (total + n <= PROMPT_MAX) { lines.push(...block); total += n; }
+    }
     return lines.join('\n');
   }
 
@@ -317,10 +427,12 @@ class Hive {
     const act = ACTS.includes(partial.act) ? partial.act : 'inform';
     let hops = 0;
     if (partial.in_reply_to && this.hops.has(partial.in_reply_to)) hops = this.hops.get(partial.in_reply_to) + 1;
+    const floor = this.getFloor(partial.floor) ? String(partial.floor) : (partial.in_reply_to && this.msgFloor.get(partial.in_reply_to)) || '';
     return {
       id: `${stamp()}-${rand()}`,
       conversation: partial.conversation || `conv-${rand()}`,
       in_reply_to: partial.in_reply_to || null,
+      floor,
       from,
       to: String(partial.to || 'god'),
       act,
@@ -380,8 +492,12 @@ class Hive {
     }
     const out = [];
     this.hops.set(msg.id, msg.hops);
+    if (msg.floor) { // work on a floor puts the sender and the recipients on it
+      this.msgFloor.set(msg.id, msg.floor);
+      for (const t of new Set([from, ...targets])) this.joinFloor(t, msg.floor);
+    }
     for (const t of targets) if (this.deliverTo(msg, t)) out.push({ msg, to: t });
-    this.log({ type: 'message', id: msg.id, from, to: targets, act: msg.act, subject: msg.subject, hops: msg.hops, escalated });
+    this.log({ type: 'message', id: msg.id, from, to: targets, act: msg.act, subject: msg.subject, hops: msg.hops, floor: msg.floor || undefined, escalated });
     return out;
   }
 
@@ -481,8 +597,13 @@ class Hive {
         if (text.toLowerCase().includes(needle)) hits.push({ agent: a.id, name: a.name, line: i + 1, text });
       });
     }
+    for (const l of this.lessons()) {
+      l.text.split('\n').forEach((text, i) => {
+        if (text.toLowerCase().includes(needle)) hits.push({ agent: l.agent, name: `${l.name} / lesson ${l.file}`, line: i + 1, text });
+      });
+    }
     return hits.slice(0, 300);
   }
 }
 
-module.exports = { Hive, HOP_CAP, slug, readJson, writeJson, atomicWrite };
+module.exports = { Hive, HOP_CAP, MEMORY_MAX, LESSON_INDEX_MAX, FLOOR_THEMES, slug, readJson, writeJson, atomicWrite };

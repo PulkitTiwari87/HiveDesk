@@ -573,3 +573,106 @@ test('mirror lists and reads Claude Code transcripts (read-only, skips noise and
     if (prev === undefined) delete process.env.CLAUDE_CONFIG_DIR; else process.env.CLAUDE_CONFIG_DIR = prev;
   }
 });
+
+// ---------- floors: one per session ----------
+test('floors: each session gets the next theme; a message with a floor puts sender and recipients on it', () => {
+  const hive = freshHive();
+  hive.addAgent({ id: 'orion', name: 'Orion', isGod: true });
+  hive.addAgent({ name: 'Pam' });
+  hive.addAgent({ name: 'Jim' });
+  const f1 = hive.createFloor({ title: 'Barbershop app' });
+  const f2 = hive.createFloor({});
+  assert.deepEqual([f1.id, f1.theme, f2.id, f2.theme, f2.title], ['f1', 'loft', 'f2', 'lab', 'Session 2']);
+  outbox(hive, 'orion', '1.json', { to: 'pam', act: 'request', subject: 'build', floor: 'f1' });
+  outbox(hive, 'pam', '2.json', { to: 'jim', act: 'inform', subject: 'bogus floor', floor: 'f99' });
+  hive.routeOnce();
+  assert.deepEqual(hive.getAgent('pam').floors, ['f1']);
+  assert.deepEqual(hive.getAgent('orion').floors, ['f1'], 'the sender joins too');
+  assert.deepEqual(hive.getAgent('jim').floors, [], 'an unknown floor id is ignored');
+  assert.equal(hive.unread('pam')[0].floor, 'f1');
+  assert.equal(hive.unread('jim')[0].floor, '');
+});
+
+test('floors: a reply inherits the floor of the request; floor ids survive a restart', () => {
+  const hive = freshHive();
+  hive.addAgent({ id: 'orion', name: 'Orion', isGod: true });
+  hive.addAgent({ name: 'Pam' });
+  hive.createFloor({ title: 'x' });
+  hive.send({ to: 'pam', act: 'request', subject: 'q', floor: 'f1' }, 'orion');
+  const req = hive.unread('pam')[0];
+  hive.send({ to: 'orion', act: 'done', subject: 'a', in_reply_to: req.id }, 'pam');
+  assert.equal(hive.unread('orion')[0].floor, 'f1');
+  const again = new Hive(hive.root);
+  again.init();
+  again.send({ to: 'orion', act: 'inform', subject: 'late', in_reply_to: req.id }, 'pam');
+  assert.equal(again.unread('orion').find((m) => m.subject === 'late').floor, 'f1');
+});
+
+test('floors: a worker joins its manager floors; explicit floors win; the secret office stays off floors', () => {
+  const hive = freshHive();
+  hive.addAgent({ id: 'orion', name: 'Orion', isGod: true });
+  hive.createFloor({ title: 'a' });
+  hive.createFloor({ title: 'b' });
+  const lead = hive.addAgent({ name: 'Lead', lead: true, reportsTo: 'orion', floor: 'f1' });
+  assert.deepEqual(lead.floors, ['f1']);
+  assert.deepEqual(hive.addAgent({ name: 'Dev', reportsTo: lead.id }).floors, ['f1'], 'inherits from a non-orchestrator manager');
+  assert.deepEqual(hive.addAgent({ name: 'Dev2', reportsTo: lead.id, floor: 'f2' }).floors, ['f2']);
+  assert.deepEqual(hive.addAgent({ name: 'Solo', reportsTo: 'orion' }).floors, [], 'the orchestrator floors are not inherited');
+  assert.deepEqual(hive.addAgent({ name: 'Shadow', secret: true, floor: 'f1' }).floors, []);
+  assert.equal(hive.joinFloor('shadow', 'f1'), false);
+});
+
+// ---------- learning: bounded memory + lessons ----------
+function lesson(hive, id, slug, title, desc, body = '- step') {
+  fs.writeFileSync(path.join(hive.agentDir(id), 'lessons', `${slug}.md`), `# ${title}\n${desc}\n${body}\n`);
+}
+
+test('prompt carries a capped memory snapshot and only a short lesson index', () => {
+  const hive = freshHive();
+  const pam = hive.addAgent({ name: 'Pam' });
+  assert.ok(!hive.prompt(pam).includes('MEMORY SNAPSHOT'), 'the untouched template adds nothing');
+  fs.appendFileSync(path.join(hive.agentDir('pam'), 'memory.md'), '- OLDEST-FACT\n' + '- filler line\n'.repeat(400) + '- NEWEST-FACT\n');
+  const p = hive.prompt(pam);
+  assert.ok(p.includes('NEWEST-FACT') && !p.includes('OLDEST-FACT'), 'the newest part of an oversized memory is kept');
+  assert.ok(p.includes('over its 3000 cap'));
+  assert.ok(p.length < 9000, `prompt stays small (${p.length})`);
+  for (let i = 0; i < 30; i++) lesson(hive, 'pam', `l${i}`, `Lesson ${i}`, 'when X'.repeat(60));
+  const idx = hive.prompt(pam).split('\n').filter((l) => l.startsWith('- agents/pam/lessons/'));
+  assert.equal(idx.length, 20, 'index is capped');
+  assert.ok(idx.every((l) => l.length < 200), 'each entry is one short line');
+});
+
+test('recallLessons ranks by keyword overlap, title first; the secret office is excluded', () => {
+  const hive = freshHive();
+  hive.addAgent({ name: 'Pam' });
+  hive.addAgent({ name: 'Shadow', secret: true });
+  lesson(hive, 'pam', 'pg', 'Postgres migrations', 'when adding a column to a live table', '- use expand then contract');
+  lesson(hive, 'pam', 'ui', 'Responsive layout', 'when a screen breaks on mobile', '- check the postgres seed? no');
+  lesson(hive, 'shadow', 'secret', 'Postgres secret', 'private');
+  const hits = hive.recallLessons('add a postgres migration for the bookings table', 3);
+  assert.deepEqual(hits.map((h) => h.rel), ['agents/pam/lessons/pg.md', 'agents/pam/lessons/ui.md']);
+  assert.deepEqual(hive.recallLessons('zzzz nothing matches'), []);
+  assert.equal(hive.recallLessons('the and for').length, 0, 'stop words alone match nothing');
+});
+
+test('searchMemory also searches lessons', () => {
+  const hive = freshHive();
+  hive.addAgent({ name: 'Pam' });
+  lesson(hive, 'pam', 'cors', 'CORS preflight', 'when the browser blocks a request', '- allow OPTIONS');
+  const hits = hive.searchMemory('options');
+  assert.equal(hits.length, 1);
+  assert.match(hits[0].name, /lesson cors\.md/);
+});
+
+test('prompt drops memory and lessons rather than exceed the command-line budget', () => {
+  const hive = freshHive();
+  const big = hive.addAgent({ name: 'Big', instructions: 'x'.repeat(20000) });
+  fs.appendFileSync(path.join(hive.agentDir('big'), 'memory.md'), '- fact\n'.repeat(900));
+  for (let i = 0; i < 25; i++) lesson(hive, 'big', `l${i}`, 'T'.repeat(80), 'd'.repeat(150));
+  const p = hive.prompt(big);
+  assert.ok(p.length < 27000, `prompt is ${p.length} chars`);
+  assert.ok(p.includes('STANDING INSTRUCTIONS') && p.includes('x'.repeat(20000)), 'the role instructions always survive');
+  const small = hive.addAgent({ name: 'Small' });
+  fs.appendFileSync(path.join(hive.agentDir('small'), 'memory.md'), '- a fact\n');
+  assert.ok(hive.prompt(small).includes('MEMORY SNAPSHOT') && hive.prompt(small).includes('LESSON INDEX'), 'a normal prompt keeps both');
+});

@@ -12,7 +12,8 @@ const RUNNING = ['working', 'idle', 'waiting', 'starting'];
 const STATUS_LABEL = { working: 'Working', idle: 'Idle', waiting: 'Needs you', starting: 'Starting', exited: 'Exited', stopped: 'Stopped', error: 'Error' };
 const PROVIDER_SHORT = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', copilot: 'Copilot', shell: 'Shell', custom: 'Custom' };
 
-const state = { settings: {}, providers: {}, agents: [], selected: null, tab: 'floor', hiveRoot: '' };
+const state = { settings: {}, providers: {}, agents: [], floors: [], floor: '', memoryMax: 3000, selected: null, tab: 'floor', hiveRoot: '' };
+const THEME_COLOR = { classic: '#dfd3ba', loft: '#b9694e', lab: '#8fd0da', studio: '#b190ff', garden: '#7bd88f', night: '#2f3550', sunset: '#f79d6a' }; // swatch per office theme (office.js draws the look)
 const terms = new Map(); // id -> { term, fit, host, ready, pending }
 
 function toast(text, bad) {
@@ -29,7 +30,7 @@ function nameOf(id) { if (id === 'human') return 'You'; const a = agentById(id);
 
 // ---------------- agents list + floor ----------------
 async function refreshAgents() {
-  state.agents = await window.hd.agents();
+  [state.agents, state.floors] = await Promise.all([window.hd.agents(), window.hd.floors()]);
   renderAgents();
 }
 
@@ -66,10 +67,33 @@ function renderAgents() {
 }
 
 // The floor is a pixel office (office.js): every agent is a character driven by its real status.
+// Every session (a brief to the orchestrator) has its own floor with its own look. The orchestrator works on all of them; the lobby shows everyone.
+const onFloor = (a, id) => a.isGod || (a.floors || []).includes(id);
 function renderFloor() {
   const asks = Number($('#askBadge').textContent) || 0;
-  window.Office.sync(state.agents.map((a) => ({ ...a, color: colorFor(a.id) })), { asks });
+  const fl = state.floors.find((f) => f.id === state.floor);
+  if (!fl) state.floor = '';
+  const list = fl ? state.agents.filter((a) => onFloor(a, fl.id)) : state.agents;
+  window.Office.sync(list.map((a) => ({ ...a, color: colorFor(a.id) })), { asks, theme: fl ? fl.theme : 'classic' });
+  renderFloorBar();
 }
+function renderFloorBar() {
+  const items = state.floors.length ? [{ id: '', label: 'Lobby', theme: 'classic', list: state.agents }, ...state.floors.map((f) => ({ id: f.id, label: `${f.n} · ${f.title}`, theme: f.theme, tip: f.cwd, list: state.agents.filter((a) => onFloor(a, f.id)) }))] : [];
+  const html = items.map((it) => {
+    const busy = it.list.filter((a) => a.status === 'working').length;
+    return `<button data-floor="${esc(it.id)}" class="${it.id === state.floor ? 'active' : ''}" style="--c:${THEME_COLOR[it.theme] || THEME_COLOR.classic}" title="${esc(it.tip || '')}"><i></i>${esc(it.label)} <span class="hint">${it.list.length}${busy ? ` · ${busy} working` : ''}</span>${it.list.some((a) => a.status === 'waiting') ? '<span class="badge">!</span>' : ''}</button>`;
+  }).join('');
+  const bar = $('#floorbar');
+  if (bar.dataset.sig !== html) {
+    bar.dataset.sig = html; bar.innerHTML = html;
+    const on = bar.querySelector('.active');
+    if (on) bar.scrollLeft = Math.max(0, on.offsetLeft - bar.clientWidth + on.offsetWidth + 12); // keep the open floor in view when there are many
+  }
+}
+$('#floorbar').addEventListener('click', (e) => {
+  const b = e.target.closest('button[data-floor]');
+  if (b) { state.floor = b.dataset.floor; renderFloor(); }
+});
 
 window.Office.init($('#floor'), {
   onOpen: (id) => { if (id === 'human') showTab('ask'); else selectAgent(id); },
@@ -380,6 +404,7 @@ $('#teamLaunch').onclick = async () => {
   toast(r.hired.length ? `Hired ${r.hired.join(', ')}; brief sent to the orchestrator` : 'Brief sent to the orchestrator');
   await refreshAgents();
   loadTeam();
+  if (r.floor) { state.floor = r.floor.id; showTab('floor'); renderFloor(); } // follow the new session to its floor
 };
 
 // Customize: one dialog for a hired agent (kind "agent") or a crew-library template (kind "preset").
@@ -658,8 +683,18 @@ $('#boardSave').onclick = async () => { await window.hd.saveBoard($('#boardText'
 // ---------------- memory ----------------
 async function loadMemory() {
   const id = $('#memAgent').value || (state.agents[0] && state.agents[0].id);
-  $('#memText').textContent = id ? await window.hd.memory(id) : '';
+  const text = id ? await window.hd.memory(id) : '';
+  $('#memText').textContent = text;
+  $('#memUsage').textContent = id ? `memory.md: ${text.trim().length} / ${state.memoryMax} characters. Only this much goes into the agent's prompt; it merges and trims instead of growing forever.` : '';
+  const ls = await window.hd.lessons();
+  $('#lessonList').innerHTML = ls.length
+    ? `<div class="hint">${ls.length} lesson${ls.length === 1 ? '' : 's'} learned from past tasks. Agents see a one-line index and open a lesson only when it matches. Click one to read it.</div>${ls.map((l) => `<div class="mem-hit" data-rel="${esc(l.rel)}"><b>${esc(l.name)}</b> ${esc(l.title)} <span class="hint">${esc(l.desc)}</span></div>`).join('')}`
+    : '<div class="hint">No lessons yet. After a non-trivial task each agent writes one short lesson, and later sessions start from them.</div>';
 }
+$('#lessonList').addEventListener('click', async (e) => {
+  const row = e.target.closest('.mem-hit');
+  if (row) $('#memText').textContent = (await window.hd.lessonRead(row.dataset.rel)) || '';
+});
 $('#memAgent').onchange = loadMemory;
 async function searchMemory() {
   const q = $('#memQuery').value;
@@ -702,6 +737,7 @@ function describe(ev) {
   switch (ev.type) {
     case 'message': return `<b>${esc(nameOf(ev.from))}</b> &rarr; <b>${esc((ev.to || []).map(nameOf).join(', '))}</b> [${esc(ev.act)}] ${esc(ev.subject)}${ev.escalated ? ' (escalated)' : ''}`;
     case 'agent-hired': return `Hired <b>${esc(ev.name)}</b> (${esc(ev.provider)})`;
+    case 'floor-created': return `Opened floor <b>${esc(ev.floor)}</b>: ${esc(ev.title)} (${esc(ev.theme)})`;
     case 'agent-started': return `<b>${esc(nameOf(ev.agent))}</b> ${ev.resume ? 'resumed' : 'started'}`;
     case 'agent-exited': return `<b>${esc(nameOf(ev.agent))}</b> exited (code ${esc(ev.code)})`;
     case 'agent-woken': return `Woke <b>${esc(nameOf(ev.agent))}</b> for ${esc(ev.messages)} message(s)`;
@@ -738,6 +774,16 @@ async function sendBrief() {
   const g = god();
   if (!text) return;
   if (!g) { toast('No orchestrator. Hire one or enable it in Settings.', true); return; }
+  if ($('#briefNewFloor').checked) { // a new session: its own floor, past lessons recalled, sub-teams placed on it
+    const r = await window.hd.startSession({ brief: text });
+    if (!r.ok) { toast(r.error, true); return; }
+    toast(`Floor ${r.floor.n} opened for ${g.name}${r.recalled ? ` · ${r.recalled} past lesson${r.recalled === 1 ? '' : 's'} recalled` : ''}`);
+    $('#briefText').value = '';
+    await refreshAgents();
+    state.floor = r.floor.id;
+    showTab('floor'); renderFloor();
+    return;
+  }
   if ($('#briefAsMessage').checked || !RUNNING.includes(g.status)) {
     await window.hd.sendMessage({ to: g.id, act: 'request', subject: text.split('\n')[0].slice(0, 80), body: text });
     toast(`Sent to ${g.name}'s inbox`);
@@ -838,7 +884,7 @@ window.hd.onMessage((m) => {
 window.hd.onLog((ev) => {
   addActivity(ev);
   if (state.tab === 'log') loadLog();
-  if (ev.type === 'agent-hired' || ev.type === 'agent-archived') refreshAgents();
+  if (ev.type === 'agent-hired' || ev.type === 'agent-archived' || ev.type === 'floor-created') refreshAgents();
 });
 window.hd.onHuman(() => {
   refreshSecretBadge();
@@ -850,14 +896,14 @@ window.hd.onAgentsChanged(refreshAgents);
 
 // Unread counts change when agents move files to .done/: refresh periodically.
 setInterval(async () => {
-  state.agents = await window.hd.agents();
+  [state.agents, state.floors] = await Promise.all([window.hd.agents(), window.hd.floors()]);
   renderAgents();
   if (state.tab === 'tasks' && !(document.activeElement && document.activeElement.closest('#kanban, #taskForm'))) loadTasks();
 }, 4000);
 
 async function init() {
   const s = await window.hd.state();
-  Object.assign(state, { settings: s.settings, providers: s.providers, agents: s.agents, hiveRoot: s.hiveRoot, presets: s.presets, productionTeam: s.productionTeam, researchTeam: s.researchTeam, workflow: s.workflow });
+  Object.assign(state, { settings: s.settings, providers: s.providers, agents: s.agents, floors: s.floors || [], memoryMax: s.memoryMax || 3000, hiveRoot: s.hiveRoot, presets: s.presets, productionTeam: s.productionTeam, researchTeam: s.researchTeam, workflow: s.workflow });
   $('#workspace').textContent = s.hiveRoot;
   if (!state.selected && god()) state.selected = god().id;
   renderAgents();
