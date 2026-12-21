@@ -37,6 +37,180 @@
     sunset: { tileA: '#e9cdb8', tileB: '#f0d7c4', dark: '#d3b39a', light: '#f8e6d8', wall: '#f6dccb', band: '#eec3a8', edge: '#c08a6c', hall: '#e0c0a8', roomFill: '#f3dfd0', roomLine: '#7a4a38', head: '#fbeadf', sky: '#f79d6a', sky2: '#fcc78f', frame: '#7a4a38', label: '#4a2a20' },
   };
   let theme = 'classic';
+  let clock = 0; // seconds of animation time; every moving decoration is a pure function of it
+  let lights = []; // blinking bulbs on a wall strip, filled by drawBackground
+
+  // ---------- seasons and holidays: palette + wall strip + hanging items + desk item + window scenery ----------
+  const mix = (a, b, t) => { const x = parseInt(a.slice(1), 16), y = parseInt(b.slice(1), 16); const c = (s) => Math.round(((x >> s) & 255) * (1 - t) + ((y >> s) & 255) * t); return `#${((1 << 24) + (c(16) << 16) + (c(8) << 8) + c(0)).toString(16).slice(1)}`; };
+  const pal = (o) => ({
+    tileA: o.floor, tileB: o.floor2 || mix(o.floor, '#ffffff', 0.35), dark: o.dark || mix(o.floor, '#000000', 0.12), light: o.light || mix(o.floor, '#ffffff', 0.6),
+    wall: o.wall, band: o.band || mix(o.wall, '#000000', 0.07), edge: o.edge || mix(o.wall, '#000000', 0.3), hall: mix(o.floor, '#000000', 0.06),
+    roomFill: o.room || mix(o.floor, '#ffffff', 0.45), roomLine: o.line, head: o.head || mix(o.floor, '#ffffff', 0.7),
+    sky: o.sky, sky2: o.sky2, frame: o.frame || o.line, label: o.label, night: !!o.night,
+  });
+  Object.assign(THEMES, {
+    winter: pal({ floor: '#dde6ee', wall: '#eef4fa', edge: '#9bb3c6', line: '#4a6378', sky: '#bcd3e6', sky2: '#e3eef7', label: '#243b4d' }),
+    spring: pal({ floor: '#e3ecd0', wall: '#f3f8e8', line: '#5a7d3a', sky: '#a8e0f5', sky2: '#d6f3fb', label: '#2f4a28' }),
+    summer: pal({ floor: '#f3dfae', wall: '#fdf0c8', line: '#9a6a1f', sky: '#6ec6f5', sky2: '#a9e2fb', label: '#5a3a10' }),
+    autumn: pal({ floor: '#e2c9a2', wall: '#f1dcc0', line: '#7a4a22', sky: '#f0b878', sky2: '#f8d9a8', label: '#4a2a10' }),
+    christmas: pal({ floor: '#d6e6d3', floor2: '#ecd5d5', wall: '#f7efe3', band: '#c0392b', edge: '#7d1f1a', line: '#7d1f1a', head: '#fdf3e6', sky: '#1d2c4d', sky2: '#2c4170', label: '#5a1410', night: true }),
+    newyear: pal({ floor: '#2c3156', floor2: '#343a66', dark: '#242949', light: '#434a7a', wall: '#222749', band: '#1a1e3a', edge: '#d4af37', line: '#d4af37', head: '#3b4275', room: '#3b4275', sky: '#0b1030', sky2: '#161c4a', label: '#f3e3a0', night: true }),
+    valentine: pal({ floor: '#f5d7de', wall: '#fbe6ea', line: '#9c3d54', sky: '#f7b6c8', sky2: '#fbd3df', label: '#6a1f35' }),
+    stpatrick: pal({ floor: '#cfe6c4', wall: '#e6f4dc', line: '#2f6b2f', sky: '#8fd9a0', sky2: '#c7f0cf', label: '#1f4a1f' }),
+    easter: pal({ floor: '#efe3f5', wall: '#fbf3ff', line: '#7a5a9a', sky: '#bfe3f5', sky2: '#e1f3fb', label: '#4a3566' }),
+    pride: pal({ floor: '#efeaf5', wall: '#ffffff', band: '#f4f0fa', edge: '#9a8fb0', line: '#5a4f70', sky: '#9fd8f5', sky2: '#d2eefb', label: '#3a3050' }),
+    independence: pal({ floor: '#dfe4f0', wall: '#f4f5fa', band: '#c8ccdd', edge: '#2a3c7a', line: '#2a3c7a', sky: '#0b1030', sky2: '#141b48', label: '#1a2760', night: true }),
+    halloween: pal({ floor: '#3a2a3f', floor2: '#45334b', dark: '#2a1d2e', light: '#54405a', wall: '#2d2236', band: '#ff7a00', edge: '#1a0f20', line: '#1a0f20', head: '#55425c', room: '#4a3852', sky: '#1a0f2b', sky2: '#33204f', label: '#ffb35a', night: true }),
+    thanksgiving: pal({ floor: '#e6cfa6', wall: '#f3dcb4', line: '#7a4a1e', sky: '#f2b36b', sky2: '#f8d49a', label: '#4a2a10' }),
+    diwali: pal({ floor: '#f7e0b0', floor2: '#fbe9c4', wall: '#8a2a5a', band: '#6e1f47', edge: '#d4af37', line: '#6e1f47', head: '#fdeccb', sky: '#1a1040', sky2: '#2a1a66', label: '#5a1238', night: true }),
+    lunarnewyear: pal({ floor: '#f3d8d0', wall: '#c0392b', band: '#a52a20', edge: '#f2c14e', line: '#7d1f1a', head: '#fbe3dc', sky: '#1d0f2e', sky2: '#2f1a4a', label: '#7d1f1a', night: true }),
+    eid: pal({ floor: '#d7ece6', wall: '#eaf6f2', band: '#cfe8df', edge: '#1f6b5a', line: '#1f6b5a', sky: '#0d2147', sky2: '#183366', label: '#134a3e', night: true }),
+    hanukkah: pal({ floor: '#dde7f6', wall: '#eef3fb', band: '#2a56b8', edge: '#1d3f8a', line: '#1d3f8a', sky: '#10224f', sky2: '#1b3a82', label: '#12296b', night: true }),
+  });
+
+  // strip = along the top of the wall, gap = hung between windows, desk = on every desk (2x in your office), fx = outside the windows
+  const DECOR = {
+    winter: { strip: 'icicles', gap: 'snowflake', desk: 'snowman', fx: 'snow' },
+    spring: { strip: 'flowers', gap: 'flower', desk: 'flowerpot', fx: 'petals' },
+    summer: { gap: 'sun', desk: 'cactus', fx: 'sun' },
+    autumn: { strip: 'leaves', gap: 'leaf', desk: 'mug', fx: 'leaves' },
+    christmas: { strip: 'garland', gap: 'ornament', desk: 'tree', fx: 'snow', wreath: true },
+    newyear: { strip: 'streamers', gap: 'star', desk: 'balloon', fx: 'fireworks' },
+    valentine: { strip: 'hearts', gap: 'heart', desk: 'heart', fx: 'hearts' },
+    stpatrick: { strip: 'clovers', gap: 'clover', desk: 'clover', fx: 'clovers' },
+    easter: { strip: 'flowers', gap: 'egg', desk: 'egg', fx: 'confetti' },
+    pride: { strip: 'rainbow', gap: 'prideheart', desk: 'prideheart', fx: 'confetti' },
+    independence: { strip: 'bunting', gap: 'star', desk: 'flag', fx: 'fireworks' },
+    halloween: { strip: 'cobwebs', gap: 'pumpkin', desk: 'pumpkin', fx: 'bats' },
+    thanksgiving: { strip: 'leaves', gap: 'pumpkin', desk: 'pumpkin', fx: 'leaves' },
+    diwali: { strip: 'marigold', gap: 'diya', desk: 'diya', fx: 'sparkle' },
+    lunarnewyear: { strip: 'streamers', gap: 'lantern', desk: 'lantern', fx: 'fireworks' },
+    eid: { strip: 'stars', gap: 'crescent', desk: 'lantern', fx: 'stars' },
+    hanukkah: { strip: 'stars', gap: 'snowflake', desk: 'candle', fx: 'sparkle' },
+  };
+
+  const spr = (p, x, y, rows, colors) => rows.forEach((row, j) => { for (let i = 0; i < row.length;) { let k = i; while (k < row.length && row[k] === row[i]) k++; if (colors[row[i]]) p(colors[row[i]], x + i, y + j, k - i, 1); i = k; } });
+  const m = (v, n) => ((v % n) + n) % n;
+  const RAINBOW = ['#e5484d', '#f08a4b', '#f6c445', '#2fa84f', '#3b82f6', '#a855f7'];
+  const BULBS = ['#e5484d', '#f6c445', '#4da3ff', '#ff8ad0'];
+  const EGGS = ['#ff7aa8', '#7ad0f5', '#f6c445', '#9be07a'];
+  const LEAVES = ['#d9681a', '#c0392b', '#e0a000', '#8a4a1c'];
+  // Each sprite draws itself with a painter p(color, x, y, w, h) at (x, y); t is the animation clock and i a per-item index.
+  const ART = {
+    heart: { w: 8, h: 6, draw: (p, x, y, t, i) => spr(p, x, y, ['.aa..aa.', 'ahaaaaaa', 'aaaaaaaa', '.aaaaaa.', '..aaaa..', '...aa...'], { a: i % 2 ? '#f07ab8' : '#e5484d', h: '#ffc4d4' }) },
+    prideheart: { w: 8, h: 6, draw: (p, x, y) => spr(p, x, y, ['.aa..aa.', 'bbbbbbbb', 'cccccccc', '.dddddd.', '..eeee..', '...ff...'], { a: RAINBOW[0], b: RAINBOW[1], c: RAINBOW[2], d: RAINBOW[3], e: RAINBOW[4], f: RAINBOW[5] }) },
+    star: { w: 7, h: 6, draw: (p, x, y, t, i) => spr(p, x, y, ['...a...', '...a...', 'aaaaaaa', '.aaaaa.', '..aaa..', '.aa.aa.'], { a: Math.floor(t * 3 + i) % 4 ? '#f6c445' : '#fff3b0' }) },
+    snowflake: { w: 7, h: 7, draw: (p, x, y) => spr(p, x, y, ['a..a..a', '.a.a.a.', '..aaa..', 'aaaaaaa', '..aaa..', '.a.a.a.', 'a..a..a'], { a: '#6fa8d6' }) },
+    flower: { w: 7, h: 8, draw: (p, x, y) => spr(p, x, y, ['..ppp..', '.ppypp.', '.pyyyp.', '.ppypp.', '..ppp..', '...g...', '..gg...', '...g...'], { p: '#ff7aa8', y: '#f6c445', g: '#2f9e5b' }) },
+    leaf: { w: 6, h: 7, draw: (p, x, y, t, i) => spr(p, x, y, ['..ll..', '.llll.', 'llvvll', 'llvvll', '.llll.', '..ll..', '..s...'], { l: LEAVES[i % 4], v: mix(LEAVES[i % 4], '#000000', 0.25), s: '#6b4a2c' }) },
+    sun: { w: 9, h: 9, draw: (p, x, y, t) => spr(p, x, y, ['....r....', '.r.....r.', '..yyyyy..', '..yyyyy..', 'ryyyyyyyr', '..yyyyy..', '..yyyyy..', '.r.....r.', '....r....'], { y: '#ffd23f', r: Math.floor(t * 2) % 2 ? '#ffb52e' : '#fff1a8' }) },
+    clover: { w: 7, h: 7, draw: (p, x, y) => spr(p, x, y, ['.cc.cc.', 'ccccccc', '.ccccc.', 'ccccccc', '.cc.cc.', '...s...', '...s...'], { c: '#2fa84f', s: '#1f7a3a' }) },
+    egg: { w: 6, h: 7, draw: (p, x, y, t, i) => spr(p, x, y, ['..aa..', '.aaaa.', 'aaaaaa', 'bbbbbb', 'aaaaaa', 'aaaaaa', '.aaaa.'], { a: EGGS[i % 4], b: '#ffffff' }) },
+    crescent: { w: 8, h: 8, draw: (p, x, y) => spr(p, x, y, ['..aaaa..', '.aa.....', 'aa......', 'aa......', 'aa......', 'aa......', '.aa...aa', '..aaaa..'], { a: '#e8c24a' }) },
+    ornament: { w: 7, h: 10, draw: (p, x, y, t, i) => spr(p, x, y, ['...s...', '...s...', '..ggg..', '.aaaaa.', 'ahaaaaa', 'aaaaaaa', 'aaaaaaa', 'aaaaaaa', '.aaaaa.', '..aaa..'], { s: '#8a8f9c', g: '#f6c445', a: i % 2 ? '#2f7a3b' : '#c0392b', h: '#ffd0d0' }) },
+    pumpkin: { w: 9, h: 8, draw: (p, x, y, t, i) => {
+      spr(p, x, y, ['....g....', '..ooooo..', '.ooooooo.', 'oodooodoo', 'oodooodoo', 'oodooodoo', '.ooooooo.', '..ooooo..'], { o: '#ff7a00', d: '#e06400', g: '#2d5a1f' });
+      const glow = Math.floor(t * 6 + i) % 3 ? '#ffe27a' : '#ffb52e';
+      p(glow, x + 2, y + 3, 2, 2); p(glow, x + 5, y + 3, 2, 2); p(glow, x + 2, y + 6, 5, 1);
+    } },
+    diya: { w: 9, h: 9, draw: (p, x, y, t, i) => {
+      spr(p, x, y + 5, ['bbbbbbbbb', '.bbbbbbb.', '..bbbbb..'], { b: '#c8742a' });
+      const h = 2 + (Math.floor(t * 8 + i) % 2);
+      p('#ff8a1a', x + 3, y + 5 - h, 3, h); p('#ffd23f', x + 4, y + 6 - h, 1, h - 1);
+    } },
+    lantern: { w: 9, h: 12, draw: (p, x, y, t, i) => {
+      const dx = Math.round(Math.sin(t * 1.6 + i)); // sways on its string
+      p('#6b4a2c', x + 4, y, 1, 2);
+      spr(p, x + dx, y + 2, ['yyyyyyy', 'rrrrrrr', 'rrgggrr', 'rrgggrr', 'rrgggrr', 'rrrrrrr', 'yyyyyyy', '...y...', '...y...'], { y: '#f2c14e', r: '#c0392b', g: Math.floor(t * 5 + i) % 4 ? '#ffd23f' : '#ffb52e' });
+      p('#c0392b', x + 3 + dx, y + 11, 3, 1);
+    } },
+    candle: { w: 5, h: 10, draw: (p, x, y, t, i) => {
+      p('#4da3ff', x + 1, y + 4, 3, 6); p('#8ad0ff', x + 1, y + 4, 1, 6); p('#d4af37', x, y + 9, 5, 1);
+      const h = 2 + (Math.floor(t * 9 + i) % 2);
+      p('#ff8a1a', x + 2, y + 4 - h, 1, h); p('#ffd23f', x + 2, y + 5 - h, 1, 1);
+    } },
+    tree: { w: 9, h: 13, draw: (p, x, y, t, i) => {
+      spr(p, x, y, ['....y....', '...yyy...', '....g....', '...ggg...', '..ggggg..', '...ggg...', '..ggggg..', '.ggggggg.', '...ggg...', '.ggggggg.', 'ggggggggg', '....b....', '....b....'], { y: '#f6c445', g: '#2f9e5b', b: '#6b4a2c' });
+      [[3, 4], [5, 6], [2, 9], [6, 9], [4, 10]].forEach(([lx, ly], k) => p(BULBS[(Math.floor(t * 2) + k + i) % 4], x + lx, y + ly, 1, 1));
+    } },
+    snowman: { w: 8, h: 10, draw: (p, x, y) => {
+      spr(p, x, y, ['..kkkk..', '.kkkkkk.', '..wwww..', '..wewe..', '..wnnw..', '..rrrr..', '.wwwwww.', 'wwwbwwww', 'wwwbwwww', '.wwwwww.'], { k: '#2a2a33', w: '#ffffff', e: '#1b1b22', n: '#ff7a00', r: '#c0392b', b: '#2a2a33' });
+    } },
+    flowerpot: { w: 8, h: 11, draw: (p, x, y) => spr(p, x, y, ['..pppp..', '..pyyp..', '..pppp..', '...g....', '.gggg...', '...g.g..', '...g....', 'bbbbbbbb', '.bbbbbb.', '.bbbbbb.', '..bbbb..'], { p: '#ff7aa8', y: '#f6c445', g: '#2f9e5b', b: '#b5683a' }) },
+    cactus: { w: 7, h: 11, draw: (p, x, y) => spr(p, x, y, ['...p...', '..ggg..', '..ggg..', 'g.ggg.g', 'g.ggg.g', 'ggggggg', '..ggg..', '..ggg..', '.ooooo.', '.ooooo.', '..ooo..'], { g: '#2f9e5b', p: '#ff7aa8', o: '#c8742a' }) },
+    mug: { w: 7, h: 8, draw: (p, x, y, t) => {
+      spr(p, x, y + 3, ['rrrrrr.', 'wwwwwww', 'wwwwwww', 'wwwwww.', '.wwww..'], { w: '#ffffff', r: '#c0392b' });
+      [0, 1].forEach((k) => { const ph = m(t * 0.9 + k * 0.5, 1); p(`rgba(255,255,255,${(1 - ph) * 0.8})`, x + 1 + k * 2 + Math.round(Math.sin(t * 3 + k)), y + 2 - ph * 3, 1, 2); });
+    } },
+    balloon: { w: 7, h: 13, draw: (p, x, y, t, i) => {
+      const dx = Math.round(Math.sin(t * 1.3 + i));
+      spr(p, x + dx, y, ['..aaa..', '.ahaaa.', 'aaaaaaa', 'aaaaaaa', 'aaaaaaa', '.aaaaa.', '..aaa..', '...a...'], { a: RAINBOW[(i * 5 + 1) % 6], h: '#ffffff' });
+      p('#8a8f9c', x + 3, y + 8, 1, 5);
+    } },
+    flag: { w: 10, h: 10, draw: (p, x, y, t) => {
+      p('#8a8f9c', x, y, 1, 10);
+      const wave = Math.floor(t * 4) % 2;
+      for (let r = 0; r < 5; r++) p(r % 2 ? '#ffffff' : '#e5484d', x + 1, y + r + (wave && r > 2 ? 1 : 0), 8 + (r % 2 && wave ? 1 : 0), 1);
+      p('#2a3c7a', x + 1, y, 3, 3);
+    } },
+  };
+
+  // Wall strips hang along the top of the wall (static, drawn into the cached background). `lights` blink.
+  const STRIPS = {
+    garland: (fb, W) => { for (let x = 0; x < W; x++) fb('#2f7a3b', x, Math.round(Math.abs(Math.sin(x / 9)) * 2.5), 1, 2); for (let x = 6, k = 0; x < W; x += 12, k++) lights.push({ x, y: Math.round(Math.abs(Math.sin(x / 9)) * 2.5) + 2, k }); },
+    marigold: (fb, W) => { for (let x = 0; x < W; x += 3) { const y = Math.round(Math.abs(Math.sin(x / 11)) * 3); fb(x % 6 ? '#ff9a1f' : '#f6c445', x, y, 3, 3); } for (let x = 4, k = 0; x < W; x += 18, k++) lights.push({ x, y: 4 + Math.round(Math.abs(Math.sin(x / 11)) * 3), k }); },
+    icicles: (fb, W) => { for (let x = 0; x < W; x += 3) { const len = 2 + ((x * 7) % 5); fb('#eaf6ff', x, 0, 2, len); fb('#b9d8f0', x, len, 1, 1); } },
+    bunting: (fb, W) => { fb('#6b4a2c', 0, 1, W, 1); for (let x = 0, k = 0; x < W; x += 10, k++) { const c = ['#e5484d', '#ffffff', '#3b6fd4'][k % 3]; fb(c, x, 2, 8, 1); fb(c, x + 1, 3, 6, 1); fb(c, x + 2, 4, 4, 1); fb(c, x + 3, 5, 2, 1); } },
+    streamers: (fb, W) => { for (let x = 1, k = 0; x < W; x += 6, k++) { const len = 3 + ((x * 3) % 7); fb(RAINBOW[k % 6], x, 0, 1, len); fb(RAINBOW[k % 6], x + (k % 2 ? 1 : -1), len, 1, 1); } let s = 99; for (let i = 0; i < W / 4; i++) { s = (s * 1103515245 + 12345) >>> 0; fb(RAINBOW[s % 6], (s >> 8) % W, 6 + ((s >> 16) % 14), 1, 1); } },
+    rainbow: (fb, W) => RAINBOW.forEach((c, i) => fb(c, 0, 20 + i, W, 1)),
+    hearts: (fb, W) => { for (let x = 3, k = 0; x < W; x += 14, k++) spr(fb, x, 0, ['.a.a.', 'aaaaa', '.aaa.', '..a..'], { a: k % 2 ? '#f07ab8' : '#e5484d' }); },
+    leaves: (fb, W) => { for (let x = 2, k = 0; x < W; x += 9, k++) spr(fb, x, 0, ['.ll.', 'llll', '.ll.'], { l: LEAVES[k % 4] }); },
+    flowers: (fb, W) => { fb('#2f9e5b', 0, 1, W, 1); for (let x = 3, k = 0; x < W; x += 11, k++) spr(fb, x, 0, ['.p.', 'pyp', '.p.'], { p: ['#ff7aa8', '#ffffff', '#b190ff', '#7ad0f5'][k % 4], y: '#f6c445' }); },
+    clovers: (fb, W) => { for (let x = 3; x < W; x += 12) spr(fb, x, 0, ['.c.c.', 'ccccc', '.ccc.', 'ccccc', '.c.c.'], { c: '#2fa84f' }); },
+    stars: (fb, W) => { for (let x = 4, k = 0; x < W; x += 14, k++) spr(fb, x, 0, ['..a..', '.aaa.', 'aaaaa', '.aaa.', '.a.a.'], { a: k % 2 ? '#e8c24a' : '#9bd0ff' }); },
+    cobwebs: (fb, W) => { for (const dir of [1, -1]) { const X = (dx) => (dir > 0 ? dx : W - 1 - dx); for (let r = 4; r <= 14; r += 5) for (let a = 0; a <= 90; a += 8) fb('#b9aecb', X(Math.round(Math.cos(a * Math.PI / 180) * r)), Math.round(Math.sin(a * Math.PI / 180) * r), 1, 1); for (let r = 0; r <= 15; r++) { fb('#b9aecb', X(r), 0, 1, 1); fb('#b9aecb', X(0), r, 1, 1); fb('#b9aecb', X(Math.round(r * 0.7)), Math.round(r * 0.7), 1, 1); } } },
+  };
+
+  // Scenery outside a window (35x19). Each is a function of time only, so nothing needs to be stored.
+  const FX = {
+    snow: (p, wx, wy, t, i) => { for (let k = 0; k < 8; k++) { const s = i * 7 + k * 13, big = k % 3 === 0; p('#ffffff', wx + m(s * 5.3 + Math.sin(t * 0.9 + s) * 3, 35), wy + m(t * (4 + (k % 3) * 2) + s * 3.7, 19), big ? 2 : 1, big ? 2 : 1); } },
+    petals: (p, wx, wy, t, i) => { for (let k = 0; k < 5; k++) { const s = i * 5 + k * 11; p(k % 2 ? '#ff9ec0' : '#ffffff', wx + m(s * 5.3 + t * 3 + Math.sin(t * 1.5 + s) * 3, 35), wy + m(t * 4 + s * 3.1, 19), 2, 1); } },
+    leaves: (p, wx, wy, t, i) => { for (let k = 0; k < 5; k++) { const s = i * 5 + k * 9; p(LEAVES[k % 4], wx + m(s * 4.7 + t * 4 + Math.sin(t * 2 + s) * 2, 35), wy + m(t * 5 + s * 2.9, 19), 2, 2); } },
+    hearts: (p, wx, wy, t, i) => { for (let k = 0; k < 3; k++) { const s = i * 3 + k * 17, x = wx + m(s * 6.1, 31), y = wy + 18 - m(t * 4 + s * 3, 19), c = k % 2 ? '#f07ab8' : '#e5484d'; p(c, x, y, 1, 1); p(c, x + 2, y, 1, 1); p(c, x, y + 1, 3, 1); p(c, x + 1, y + 2, 1, 1); } },
+    clovers: (p, wx, wy, t, i) => { for (let k = 0; k < 4; k++) { const s = i * 5 + k * 11; p('#2fa84f', wx + m(s * 5.7 + Math.sin(t + s) * 2, 34), wy + m(t * 4 + s * 3.3, 18), 2, 2); } },
+    confetti: (p, wx, wy, t, i) => { for (let k = 0; k < 7; k++) { const s = i * 7 + k * 13; p(RAINBOW[k % 6], wx + m(s * 5.3 + Math.sin(t * 2 + s) * 2, 35), wy + m(t * 8 + s * 3.7, 19), 1, 2); } },
+    fireworks: (p, wx, wy, t, i) => {
+      const per = 3.4, u = t + i * 1.13, ph = m(u, per) / per, cx = wx + 9 + m(i * 11, 17), cy = wy + 5 + m(i * 5, 6), col = RAINBOW[(Math.floor(u / per) + i) % 6];
+      if (ph < 0.18) { p('#ffe9a8', cx, wy + 19 - (ph / 0.18) * (19 - (cy - wy)), 1, 2); return; } // the rocket
+      if (ph > 0.7) return;
+      const r = Math.min(1, (ph - 0.18) / 0.5) * 8;
+      g.globalAlpha = Math.max(0.15, 1 - (ph - 0.18) / 0.52);
+      for (let k = 0; k < 8; k++) { const a = k * Math.PI / 4; p(col, cx + Math.cos(a) * r, cy + Math.sin(a) * r, 1, 1); if (r > 4) p(col, cx + Math.cos(a) * r * 0.6, cy + Math.sin(a) * r * 0.6, 1, 1); }
+      g.globalAlpha = 1;
+    },
+    bats: (p, wx, wy, t, i) => { const x = wx + 38 - (m(t + i * 1.7, 5) / 5) * 46, y = wy + 4 + m(i * 3, 7) + Math.sin(t * 6) * 1.5, up = Math.floor(t * 8) % 2; p('#14101c', x + 2, y + 1, 1, 1); p('#14101c', x, y + up, 2, 1); p('#14101c', x + 3, y + up, 2, 1); },
+    sparkle: (p, wx, wy, t, i) => { for (let k = 0; k < 4; k++) { const s = i * 5 + k * 7; if (Math.floor(t * 2.5 + s) % 3) continue; const x = wx + 3 + m(s * 9, 29), y = wy + 2 + m(s * 5, 14); p('#ffd23f', x, y - 1, 1, 3); p('#ffd23f', x - 1, y, 3, 1); p('#fff3c4', x, y, 1, 1); } },
+    stars: (p, wx, wy, t, i) => { for (let k = 0; k < 6; k++) { const s = i * 6 + k * 7; if (!(Math.floor(t * 1.5 + s) % 4)) continue; p('#ffffff', wx + 2 + m(s * 9, 31), wy + 1 + m(s * 5, 15), 1, 1); } },
+    sun: (p, wx, wy, t) => { p('#ffd23f', wx + 27, wy + 2, 5, 5); p('#ffd23f', wx + 26, wy + 3, 7, 3); p('#ffb52e', wx + 29, wy, 1, 2); if (Math.floor(t * 2) % 2) { p('#ffb52e', wx + 25, wy + 1, 1, 1); p('#ffb52e', wx + 33, wy + 7, 1, 1); } },
+  };
+  const cloud = (p, wx, wy, t, i, k) => { const x = wx + m(t * 2 + i * 17 + k * 19, 58) - 14; g.globalAlpha = 0.85; p('#ffffff', x, wy + 3 + k * 6, 9, 2); p('#ffffff', x + 2, wy + 2 + k * 6, 5, 1); g.globalAlpha = 1; };
+
+  // Looks: a few accessories per role, so the team does not look like one person in different colours.
+  const LOOKS = {
+    god: ['crown'], product: ['glasses', 'tie'], architect: ['glasses', 'headphones'], designer: ['beret', 'scarf'], frontend: ['hoodie', 'headphones'],
+    backend: ['headset', 'beard'], reviewer: ['glasses', 'tie'], qa: ['labcoat', 'glasses'], security: ['beanie', 'headset'], deploy: ['hardhat'],
+    docs: ['glasses', 'scarf'], researchlead: ['labcoat', 'glasses'], scraper: ['cap'], analyst: ['glasses', 'tie'], secret: ['beanie', 'mask'],
+  };
+  const GENERIC = ['glasses', 'cap', 'beard', 'tie', 'scarf', 'headphones', 'beanie', 'hoodie', 'none', 'none'];
+  const BY_ROLE = [[/front|ui|react|web/, 'frontend'], [/back|api|server|database/, 'backend'], [/test|qa/, 'qa'], [/secur|soc/, 'security'], [/deploy|devops/, 'deploy'], [/doc|writer/, 'docs'], [/design/, 'designer'], [/review/, 'reviewer'], [/research|scrap/, 'scraper']];
+  function lookFor(a) {
+    if (a.isGod) return LOOKS.god;
+    if (LOOKS[a.presetId]) return LOOKS[a.presetId];
+    const text = `${a.name} ${a.role}`.toLowerCase();
+    for (const [re, k] of BY_ROLE) if (re.test(text)) return LOOKS[k];
+    const h = hash(a.id);
+    return [GENERIC[h % GENERIC.length], GENERIC[(h >> 4) % GENERIC.length]];
+  }
 
   const hash = (s) => { let h = 7; for (const ch of String(s)) h = (h * 33 + ch.charCodeAt(0)) >>> 0; return h; };
   const rand = (a, b) => a + Math.random() * (b - a);
@@ -190,8 +364,8 @@
     const h = hash(a.id);
     return {
       id: a.id, slot, x: 0, y: 0, node: '', to: '', path: [], moving: false, sit: false, dir: 1, anim: rand(0, 5), dwell: rand(3, 8),
-      mode: 'idle', target: '', emote: '', gone: false, ghost: false, typing: false, color: '#6ea8fe',
-      skin: SKIN[h % SKIN.length], hair: HAIR[(h >> 3) % HAIR.length], hairStyle: (h >> 6) % 5, pants: PANTS[(h >> 9) % PANTS.length],
+      mode: 'idle', target: '', emote: '', gone: false, ghost: false, typing: false, color: '#6ea8fe', look: [], cheer: 0,
+      skin: SKIN[h % SKIN.length], hair: HAIR[(h >> 3) % HAIR.length], hairStyle: (h >> 6) % 8, pants: PANTS[(h >> 9) % PANTS.length],
     };
   }
 
@@ -273,7 +447,7 @@
     let hc = chars.get('human');
     if (!hc) {
       hc = makeChar({ id: 'human' }, 0);
-      hc.mode = 'human'; hc.human = true; hc.color = '#f5f5f7'; hc.skin = SKIN[4]; hc.hair = HAIR[1]; hc.hairStyle = 0;
+      hc.mode = 'human'; hc.human = true; hc.color = '#f5f5f7'; hc.skin = SKIN[4]; hc.hair = HAIR[1]; hc.hairStyle = 0; hc.look = ['tie'];
       chars.set('human', hc); place(hc, 's0');
     }
 
@@ -284,7 +458,7 @@
       const fresh = !c;
       if (fresh) { c = makeChar(a, slot); chars.set(a.id, c); }
       const changed = fresh || c.slot !== slot || c.status !== a.status || c.gone;
-      c.slot = slot; c.color = a.color || '#6ea8fe'; c.god = !!a.isGod; c.status = a.status; c.a = a; c.gone = false;
+      c.slot = slot; c.color = a.color || '#6ea8fe'; c.god = !!a.isGod; c.status = a.status; c.a = a; c.gone = false; c.look = lookFor(a);
       if (fresh) {
         place(c, a.status === 'starting' ? 'c30' : `s${slot}`);
         c.mode = 'desk';
@@ -314,7 +488,8 @@
     }).join('');
   }
 
-  function envelope(from, to) {
+  function envelope(from, to, act) {
+    if (act === 'done' && chars.get(from)) chars.get(from).cheer = 2.2; // finished a task: hop and cheer
     const a = chars.get(from), b = chars.get(to);
     if (!a || !b) return;
     letters.push({ a, b, t: 0 });
@@ -324,6 +499,7 @@
   function update(dt) {
     for (const c of chars.values()) {
       c.anim += dt;
+      if (c.cheer > 0) c.cheer = Math.max(0, c.cheer - dt);
       if (c.moving) {
         const t = graph.nodes[c.to];
         if (!t) { place(c, `s${c.slot}`); continue; }
@@ -420,6 +596,11 @@
       for (let i = 0; i < 6; i++) { fb(A[i], 271 + i * 6, H - 26, 4, 7); fb(A[(i + 3) % 6], 271 + i * 6, H - 17, 4, 7); }
     }
     b.restore();
+    // seasonal wall strip and door wreath (blinking bulbs, hanging items and window scenery are drawn each frame)
+    const Dc = DECOR[theme] || {};
+    lights = [];
+    if (Dc.strip) STRIPS[Dc.strip](fb, W);
+    if (Dc.wreath) { spr(fb, CORR_X - 5, 10, ['..gggggg..', '.gggggggg.', 'ggg....ggg', 'gg......gg', 'gg......gg', 'ggg....ggg', '.gggggggg.', '..gg..gg..'], { g: '#2f7a3b' }); fb('#e5484d', CORR_X - 2, 17, 4, 2); fb('#f6c445', CORR_X - 1, 18, 2, 1); }
     // rooms: tinted floor, walls, a header band for the name, and a doorway onto the hallway
     for (const bnd of L.bands) fb(T.hall, 4, bnd.y + bnd.h + 3, CORR_X + 2, HALL - 6);
     for (const r of L.rooms) {
@@ -437,7 +618,7 @@
     const BK = ['#e5484d', '#3b82f6', '#f6c445', '#2fa84f', '#a855f7', '#f08a4b'];
     for (let i = 0; i < 6; i++) { fb(BK[i], cx1 + 7 + i * 6, t1 + 5, 4, 7); fb(BK[(i + 3) % 6], cx1 + 7 + i * 6, t1 + 14, 4, 7); }
     box2(cx1 + 4, t1 + 36, 34, 13, '#4aa3df', '#245f8c'); fb('#7cc4f0', cx1 + 6, t1 + 38, 30, 3);
-    plant(cx1 + 46, t1 + 34);
+    if (!Dc.desk) plant(cx1 + 46, t1 + 34); // on a seasonal look the same spot holds the big seasonal item instead
   }
 
   function chairAndDesk(i, phase) {
@@ -466,17 +647,55 @@
     else { f('#2f9e5b', cx + 12, top + 21, 6, 6); f('#b5683a', cx + 13, top + 27, 4, 3); }
     if (h % 2 === 0) { f('#f6c445', cx + 9, top + 14, 5, 2); f('#f6c445', cx + 11, top + 16, 1, 7); }
     if (i === 0) f('#f6c445', cx - 6, top + 34, 12, 3);
+    const D = DECOR[theme];
+    if (D && D.desk) drawArt(D.desk, cx - 21, top + 22 - ART[D.desk].h, 1, i); // seasonal desk item, left of the monitor
     if (a) f(STATUS_COLOR[a.status] || '#9a9a9f', cx - 21, top + 39, 42, 1);
   }
 
+  // A sprite from ART at (x, y), k times bigger.
+  function drawArt(name, x, y, k = 1, i = 0) {
+    const a = ART[name];
+    if (!a) return;
+    a.draw(k === 1 ? f : (col, px, py, w, h) => f(col, x + (px - x) * k, y + (py - y) * k, w * k, h * k), x, y, clock, i);
+  }
+
+  // Everything that moves in the background layer: window scenery, hanging items, bulbs, the clock hand, steam, the arcade.
+  function drawFx() {
+    const T = THEMES[theme] || THEMES.classic, D = DECOR[theme] || {};
+    const fr = (col, x, y, w, h) => f(col, Math.round(x), Math.round(y), w, h);
+    const n = Math.max(2, Math.floor((CORR_X - 50) / 52));
+    for (let i = 0; i < n; i++) {
+      const wx = 14 + i * 52;
+      g.save(); g.beginPath(); g.rect(wx, 4, 36, 19); g.clip();
+      if (!T.night) { cloud(fr, wx, 5, clock, i, 0); cloud(fr, wx, 5, clock, i, 1); }
+      if (D.fx) FX[D.fx](fr, wx, 5, clock, i);
+      g.restore();
+      f(T.frame, wx + 17, 4, 2, 19); f(T.frame, wx, 13, 36, 1); // the window bars stay in front of the scenery
+      if (D.gap && wx + 37 + 10 < CORR_X - 46) drawArt(D.gap, wx + 37 + Math.floor((14 - ART[D.gap].w) / 2), 7, 1, i);
+    }
+    for (const { x, y, k } of lights) f(BULBS[(Math.floor(clock * 2) + k) % 4], x, y, 1, 2);
+    const a = clock * Math.PI / 5; // clock hand, one turn every ten seconds
+    fr('#e5484d', CORR_X + 22 + Math.sin(a) * 4, 11 - Math.cos(a) * 4, 1, 1); fr('#e5484d', CORR_X + 22 + Math.sin(a) * 2, 11 - Math.cos(a) * 2, 1, 1);
+    for (let k = 0; k < 3; k++) { const ph = m(clock * 0.9 + k / 3, 1); g.globalAlpha = (1 - ph) * 0.7; fr('#ffffff', CORR_X + 51 + Math.sin(clock * 3 + k * 2), 28 - ph * 9, 1, 2); } // coffee steam
+    g.globalAlpha = 1;
+    fr('#f4fcff', CORR_X + 15 + (Math.floor(clock) % 4), 32 - m(clock * 0.8, 1) * 9, 1, 1); // water cooler bubble
+    if (H > 75) fr(['#ff5c8a', '#f6c445', '#4da3ff', '#ffffff'][Math.floor(clock * 6) % 4], CORR_X + 12 + (Math.floor(clock * 5) % 7), 66 + (Math.floor(clock * 3) % 5), 2, 1); // arcade screen
+    if (D.desk && L.rooms[0]) { // the big seasonal item in your office, where the plant normally stands
+      const you = L.rooms[0], art = ART[D.desk];
+      drawArt(D.desk, you.x + PAD + CELL_W + 51 - art.w, you.y + HEAD + 52 - art.h * 2, 2, 0);
+    }
+  }
+
   function drawChar(c) {
-    const x = Math.round(c.x), y = Math.round(c.y);
+    const hop = c.cheer > 0 ? -Math.round(Math.abs(Math.sin(c.cheer * 9)) * 4) : 0;
+    const x = Math.round(c.x), y = Math.round(c.y) + hop;
     const walking = c.moving, ph = Math.floor(c.anim * 9) % 4;
-    const bob = walking && ph % 2 === 1 ? 1 : 0;
+    const bob = walking ? (ph % 2 === 1 ? 1 : 0) : (c.sit && !c.typing && Math.floor(c.anim * 1.4) % 3 === 0 ? 1 : 0); // walking bounce, or a slow breath while seated
+    const has = (k) => c.look.includes(k);
     const ghost = c.ghost;
     g.globalAlpha = ghost ? 0.55 : 1;
     if (!c.sit) {
-      f('rgba(60,40,20,0.22)', x - 6, y - 1, 12, 3);
+      f('rgba(60,40,20,0.22)', x - 6, y - hop - 1, 12, 3);
       const lh = walking && ph === 1 ? 4 : 6, rh = walking && ph === 3 ? 4 : 6;
       f(OUT, x - 5, y - lh - 1, 5, lh + 1); f(OUT, x, y - rh - 1, 5, rh + 1);
       f(c.pants, x - 4, y - lh, 3, lh - 1); f(c.pants, x + 1, y - rh, 3, rh - 1);
@@ -488,11 +707,19 @@
     f(col, x - 5, y - 13 + bob, 10, 8); f(shade(col, 0.8), x - 5, y - 6 + bob, 10, 1);
     f('#ffffff', x - 1, y - 13 + bob, 2, 3);
     if (c.god) { f('#e5484d', x, y - 11 + bob, 1, 5); f('#e5484d', x - 1, y - 12 + bob, 2, 1); }
-    if (c.sit && c.typing) {
+    if (has('labcoat')) { f('#f4f6f8', x - 5, y - 13 + bob, 10, 8); f('#cfd6df', x - 5, y - 6 + bob, 10, 1); f(col, x - 1, y - 13 + bob, 2, 3); f('#cfd6df', x + 2, y - 9 + bob, 2, 2); }
+    if (has('hoodie')) { f(shade(col, 0.7), x - 5, y - 14 + bob, 10, 2); f('#ffffff', x - 2, y - 11 + bob, 1, 3); f('#ffffff', x + 1, y - 11 + bob, 1, 3); }
+    if (has('tie')) f('#c44536', x, y - 11 + bob, 2, 5);
+    if (has('scarf')) { f('#e5589b', x - 5, y - 13 + bob, 10, 2); f('#e5589b', x + (c.dir > 0 ? 2 : -4), y - 11 + bob, 2, 4); }
+    if (c.sit && c.typing && !(c.cheer > 0)) {
       const k = Math.floor(c.anim * 10) % 2;
       f(OUT, x - 8, y - 12, 3, 6); f(OUT, x + 5, y - 12, 3, 6);
       f(col, x - 7, y - 12, 2, 5); f(col, x + 5, y - 12, 2, 5);
       f(c.skin, x - 6, y - 8 + (k ? 0 : -1), 2, 2); f(c.skin, x + 4, y - 8 + (k ? -1 : 0), 2, 2);
+    } else if (c.cheer > 0) { // arms up
+      f(OUT, x - 8, y - 20 + bob, 3, 9); f(OUT, x + 5, y - 20 + bob, 3, 9);
+      f(col, x - 7, y - 19 + bob, 2, 6); f(col, x + 5, y - 19 + bob, 2, 6);
+      f(c.skin, x - 7, y - 20 + bob, 2, 2); f(c.skin, x + 5, y - 20 + bob, 2, 2);
     } else {
       const sw = walking ? (ph === 1 ? 1 : ph === 3 ? -1 : 0) : 0;
       f(OUT, x - 8, y - 13 + bob + sw, 3, 9); f(OUT, x + 5, y - 13 + bob - sw, 3, 9);
@@ -508,11 +735,25 @@
     if (c.hairStyle === 2) { f(hh, x - 4, y - 21 + bob, 8, 3); f(OUT, x - 3, y - 24 + bob, 5, 3); f(hh, x - 2, y - 23 + bob, 3, 2); f(hh, x - 4, y - 18 + bob, 1, 1); f(hh, x + 3, y - 18 + bob, 1, 1); }
     if (c.hairStyle === 3) { f(hh, x - 4, y - 21 + bob, 8, 2); f(hh, x - 4, y - 19 + bob, 1, 2); f(hh, x + 3, y - 19 + bob, 1, 2); f(c.skin, x - 2, y - 21 + bob, 4, 1); }
     if (c.hairStyle === 4) { f(OUT, x - 4, y - 23 + bob, 8, 3); f(hh, x - 3, y - 22 + bob, 6, 3); f(hh, x - 4, y - 19 + bob, 1, 3); f(hh, x + 3, y - 19 + bob, 1, 3); }
+    if (c.hairStyle === 5) f(c.skin, x - 4, y - 21 + bob, 8, 1); // bald
+    if (c.hairStyle === 6) { f(hh, x - 4, y - 21 + bob, 8, 2); f(OUT, x - 4, y - 24 + bob, 2, 3); f(OUT, x - 1, y - 25 + bob, 2, 4); f(OUT, x + 2, y - 24 + bob, 2, 3); f(hh, x - 4, y - 23 + bob, 2, 2); f(hh, x - 1, y - 24 + bob, 2, 3); f(hh, x + 2, y - 23 + bob, 2, 2); } // spiky
+    if (c.hairStyle === 7) { f(OUT, x - 6, y - 25 + bob, 12, 6); f(hh, x - 5, y - 24 + bob, 10, 5); f(hh, x - 5, y - 20 + bob, 2, 3); f(hh, x + 3, y - 20 + bob, 2, 3); } // afro
     const blink = Math.floor((c.anim + (hash(c.id) % 7)) * 10) % 40 === 0;
     const ex = c.dir > 0 ? 1 : 0;
     if (ghost || blink) { f('#1b1b22', x - 3 + ex, y - 16 + bob, 2, 1); f('#1b1b22', x + ex, y - 16 + bob, 2, 1); }
     else { f('#1b1b22', x - 3 + ex, y - 17 + bob, 1, 2); f('#1b1b22', x + 1 + ex, y - 17 + bob, 1, 2); }
     f('#b5654a', x - 1 + ex, y - 14 + bob, 2, 1);
+    // accessories, per role (see LOOKS)
+    if (has('glasses')) { f('#2a2a33', x - 4, y - 18 + bob, 8, 1); f('rgba(190,225,255,0.6)', x - 3 + ex, y - 17 + bob, 2, 1); f('rgba(190,225,255,0.6)', x + 1 + ex, y - 17 + bob, 2, 1); }
+    if (has('beard')) { f(hh, x - 3, y - 15 + bob, 6, 3); f(hh, x - 4, y - 16 + bob, 1, 3); f(hh, x + 3, y - 16 + bob, 1, 3); f('#b5654a', x - 1 + ex, y - 14 + bob, 2, 1); }
+    if (has('mask')) f('#2a2a33', x - 4, y - 16 + bob, 8, 3);
+    if (has('headphones')) { f('#2a2a33', x - 5, y - 23 + bob, 10, 1); f('#2a2a33', x - 6, y - 22 + bob, 1, 6); f('#2a2a33', x + 5, y - 22 + bob, 1, 6); f('#e5589b', x - 7, y - 19 + bob, 2, 4); f('#e5589b', x + 5, y - 19 + bob, 2, 4); }
+    if (has('headset')) { f('#2a2a33', x - 5, y - 22 + bob, 10, 1); f('#2a2a33', x - 6, y - 21 + bob, 1, 5); f('#4da3ff', x - 7, y - 19 + bob, 2, 3); f('#2a2a33', x - 6, y - 16 + bob, 1, 3); f('#2a2a33', x - 5, y - 14 + bob, 3, 1); }
+    if (has('cap')) { f(OUT, x - 5, y - 24 + bob, 10, 4); f('#3b82f6', x - 4, y - 23 + bob, 8, 2); f('#3b82f6', x + (c.dir > 0 ? 2 : -8), y - 21 + bob, 6, 1); }
+    if (has('beanie')) { f(OUT, x - 5, y - 25 + bob, 10, 5); f('#7a3fb2', x - 4, y - 24 + bob, 8, 3); f('#9b5fd6', x - 4, y - 21 + bob, 8, 1); f('#f6c445', x - 1, y - 27 + bob, 2, 2); }
+    if (has('hardhat')) { f(OUT, x - 6, y - 25 + bob, 12, 5); f('#f6c445', x - 5, y - 24 + bob, 10, 3); f('#e0a400', x - 6, y - 21 + bob, 12, 1); f('#ffe27a', x - 1, y - 24 + bob, 2, 1); }
+    if (has('beret')) { f(OUT, x - 5, y - 24 + bob, 10, 3); f('#c44536', x - 4, y - 23 + bob, 8, 2); f('#c44536', x - 1, y - 25 + bob, 2, 1); }
+    if (has('crown')) { f('#f6c445', x - 4, y - 25 + bob, 8, 2); [-4, -1, 2].forEach((d) => f('#f6c445', x + d, y - 27 + bob, 2, 2)); f('#e5484d', x - 1, y - 24 + bob, 2, 1); }
     if (c.sit && c.typing) f('rgba(140,190,255,0.20)', x - 4, y - 20 + bob, 8, 7);
     g.globalAlpha = 1;
   }
@@ -560,6 +801,7 @@
       if (c.moving) continue;
       const a = c.a;
       const hy = c.y - (c.sit ? 25 : 26);
+      if (c.cheer > 0 && !c.human) { bubble(c.x, hy - 4, 'done!', '#ffffff', '#2fa84f', '#1d1d1f'); continue; }
       if (c.human) {
         if (humanAsks) bubble(c.x, hy, `${humanAsks} to answer`, '#1d1d1f', '#f6c445', '#1d1d1f');
         continue;
@@ -595,6 +837,7 @@
     g.imageSmoothingEnabled = false;
     g.drawImage(bgCv, offX, offY, W * S, H * S);
     g.setTransform(S, 0, 0, S, offX, offY);
+    drawFx();
     const slotCount = agents.length + 1;
     for (let i = 0; i < slotCount; i++) chairAndDesk(i, 'chair');
     const bySlot = new Map();
@@ -612,6 +855,7 @@
     if (!active) return;
     const dt = Math.min(0.05, (ts - last) / 1000 || 0);
     last = ts;
+    clock += dt;
     update(dt);
     draw();
     raf = requestAnimationFrame(loop);

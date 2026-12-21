@@ -32,11 +32,13 @@
     },
     "files": [
       "src/**/*",
+      "claude-plugin/**/*",
       "build/icon.png",
       "package.json"
     ],
     "asarUnpack": [
-      "node_modules/@lydell/**"
+      "node_modules/@lydell/**",
+      "claude-plugin/**"
     ],
     "win": {
       "target": [

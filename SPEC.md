@@ -31,6 +31,8 @@ telemetry, cost ledger, circuit breaker beyond the hop cap.
 
 **Learning without replaying history.** Same idea as Hermes-style harnesses (curated memory in the prompt, reusable skills loaded on demand, searchable history), implemented with files only: `memory.md` is injected capped at `MEMORY_MAX` (3,000 chars, newest part); lessons are `agents/<id>/lessons/<slug>.md` written by the agents, listed in the prompt as at most `LESSON_INDEX_MAX` (20) one-line entries; `recallLessons()` ranks lessons against a new brief by keyword overlap (title/description weigh more than body) and the top 3 are appended to the session brief. No LLM call, embeddings or new dependency. Agents write only inside their own folder, so lessons stay per agent and are shared by reading.
 
+**Looks, calendar and Claude app.** `src/renderer/seasons.js` holds the 24 theme ids and the calendar (holiday windows, Easter and Thanksgiving by formula, an approximate table for the moon-calendar holidays 2026-2030, northern-hemisphere seasons); `office.js` draws them (palette plus data-driven strip, hanging item, desk item and window scenery, all animation a pure function of time). A floor stores its `theme` (changeable via `floor:setTheme` or the plugin's `set_theme`); the Lobby's look is the `lobbyTheme` setting, `auto` by default. In the plugin, a message to the orchestrator goes through `session:start`, so it opens a floor; `src/main/connect.js` merges the plugin server into `claude_desktop_config.json` (Store build path first, merge-only, backup, removable).
+
 ## Providers
 
 `claude` (full hive citizen: system-prompt injection, hooks, resumable `--session-id`),

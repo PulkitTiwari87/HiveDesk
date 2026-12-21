@@ -28,6 +28,15 @@ function setup() {
     'hive:human': () => hive.unread('human'),
     'hive:humanDone': (f) => hive.markDone('human', f),
     'hive:log': (n) => hive.readLog(n),
+    'floors:list': () => hive.floors(),
+    'floor:setTheme': (id, theme) => hive.setFloorTheme(id, theme),
+    'lobby:theme': (theme) => (theme === 'nope' ? { ok: false, error: 'Unknown theme' } : { ok: true, theme }),
+    'session:start': ({ brief, title, conversation }) => { // what main.js does: a floor, the orchestrator on it, the brief sent
+      const floor = hive.createFloor({ title });
+      hive.joinFloor('orion', floor.id);
+      hive.send({ to: 'orion', act: 'request', floor: floor.id, subject: title, body: brief, conversation }, 'human');
+      return { ok: true, floor, recalled: 0 };
+    },
   };
   const call = async (channel, ...args) => { calls.push([channel, ...args]); return channels[channel](...args); };
   return { hive, call, calls, ops: createOps({ call, hive: () => hive }) };
@@ -127,4 +136,46 @@ test('ask_agent returns the reply to its own request, not older mail', async () 
   assert.equal(r.reply.body, '42');
   assert.match(hive.unread('pam')[0].body, /Project folder for this task: \/proj/);
   assert.equal((await ask({ agent: 'pam', task: 'x', wait_seconds: 0 }, { call: (op, a = {}) => ops[op](a), pollMs: 10 })).status, 'sent');
+});
+
+test('a brief to the orchestrator opens a floor; other agents and opt-out do not', async () => {
+  const { ops, hive, calls } = setup();
+  const r = await ops.send({ to: 'god', subject: 'Build the barbershop app', body: 'Build it.\nWith tests.' });
+  assert.deepEqual([r.floor, r.n, r.title, r.to], ['f1', 1, 'Build the barbershop app', 'orion']);
+  assert.equal(hive.unread('orion')[0].floor, 'f1');
+  assert.deepEqual(hive.getAgent('orion').floors, ['f1']);
+  await ops.send({ to: 'Orion', body: 'a follow-up in the same session', newFloor: false });
+  assert.equal(hive.floors().length, 1, 'newFloor:false opens no second floor');
+  await ops.send({ to: 'pam', body: 'plain message' });
+  await ops.send({ to: 'broadcast', body: 'all hands' });
+  assert.equal(calls.filter(([c]) => c === 'session:start').length, 1, 'only the first message opened a session');
+  await assert.rejects(ops.send({ to: 'god', body: '  ' }), /empty/);
+  await assert.rejects(ops.send({ to: 'god', body: 'x', cwd: 'relative' }), /absolute/);
+});
+
+test('ask_agent to the orchestrator reports the floor and keeps the reply matching', async () => {
+  const { ops, hive } = setup();
+  const call = async (op, args = {}) => {
+    const out = await ops[op](args);
+    if (op === 'send') hive.send({ to: 'human', act: 'done', subject: 're', body: 'on it', conversation: args.conversation }, 'orion');
+    return out;
+  };
+  const r = await ask({ agent: 'god', task: 'plan the launch', wait_seconds: 5 }, { call, pollMs: 10 });
+  assert.equal(r.status, 'replied');
+  assert.deepEqual([r.floor, r.floorTitle, r.matched], ['f1', 'plan the launch', 'conversation']);
+  const same = await ask({ agent: 'god', task: 'one more thing', new_floor: false, wait_seconds: 0 }, { call, pollMs: 10 });
+  assert.equal(same.floor, undefined);
+  assert.equal(hive.floors().length, 1);
+});
+
+test('set_theme changes a floor or the lobby and rejects unknown themes', async () => {
+  const { ops, hive } = setup();
+  await ops.send({ to: 'god', body: 'brief' });
+  assert.equal((await ops.theme({ floor: 'f1', theme: 'christmas' })).theme, 'christmas');
+  assert.equal(hive.getFloor('f1').theme, 'christmas');
+  assert.equal((await ops.theme({ theme: 'winter' })).lobby, 'winter');
+  await assert.rejects(ops.theme({ floor: 'f1', theme: 'nope' }), /Unknown theme/);
+  await assert.rejects(ops.theme({ floor: 'lobby', theme: 'nope' }), /Unknown theme/);
+  await assert.rejects(ops.theme({ floor: 'f9', theme: 'winter' }), /No floor "f9"/);
+  assert.deepEqual((await ops.list()).floors.map((f) => f.id), ['f1']);
 });

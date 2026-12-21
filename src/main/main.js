@@ -14,6 +14,8 @@ const { Mirror } = require('./mirror');
 const { mergedPresets, planTeam, PRODUCTION_TEAM, RESEARCH_TEAM, WORKFLOW, PLAYBOOK } = require('./presets');
 const localmodel = require('./localmodel');
 const { startControl } = require('./control');
+const { THEME_IDS } = require('../renderer/seasons');
+const claudeApp = require('./connect');
 const mirror = new Mirror();
 
 const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
@@ -26,6 +28,7 @@ const DEFAULT_SETTINGS = {
   godModel: '',
   restoreAgents: true,
   gitCommit: true,
+  lobbyTheme: 'auto', // the Lobby's look: "auto" follows the calendar (season or holiday), or any theme id (see renderer/seasons.js)
   presetOverrides: {}, // { <presetId>: { name, role, model, effort, autonomy, instructions, reportsTo } }
   localModel: { ...localmodel.DEFAULTS }, // optional: Claude Code against a local Ollama model
 };
@@ -133,11 +136,11 @@ function newFloor(brief, title, cwd) {
   return f;
 }
 // Send the brief to the orchestrator with the floor id and the few past lessons that match it (keyword recall, one line each, no history replay).
-function briefGod(floor, subject, text) {
+function briefGod(floor, subject, text, conversation) {
   const g = hive.god();
   const lessons = hive.recallLessons(text, 3);
   const recall = lessons.length ? `\n\nLessons from past sessions that look relevant (open one only if it helps; give the path to the worker it helps):\n${lessons.map((l) => `- ${l.rel}: ${l.title}${l.desc ? ` | ${l.desc}` : ''}`).join('\n')}` : '';
-  hive.send({ to: g.id, act: 'request', floor: floor.id, subject, body: `SESSION ${floor.n}, floor "${floor.id}". Put "floor":"${floor.id}" on every dispatch and spawn request for this work.\n\n${text}${recall}` }, 'human');
+  hive.send({ to: g.id, act: 'request', floor: floor.id, conversation, subject, body: `SESSION ${floor.n}, floor "${floor.id}". Put "floor":"${floor.id}" on every dispatch and spawn request for this work.\n\n${text}${recall}` }, 'human');
   agents.maybeWake(g.id);
   send('agents:changed');
   return lessons.length;
@@ -344,16 +347,29 @@ function registerIpc() {
     return { ok: true, hired, floor };
   });
   // A prompt to the orchestrator: opens a session with its own floor. The orchestrator then delegates to sub-agents and sub-teams on that floor.
-  handle('session:start', (_e, { brief, title, cwd } = {}) => {
+  handle('session:start', (_e, { brief, title, cwd, conversation } = {}) => {
     if (!hive.god()) return { ok: false, error: 'No orchestrator. Enable it in Settings first.' };
     const text = String(brief || '').trim();
     if (!text) return { ok: false, error: 'Write the brief first.' };
     const floor = newFloor(text, title, cwd || settings.workspace);
-    const recalled = briefGod(floor, `Session ${floor.n}: ${floor.title}`, text);
+    const recalled = briefGod(floor, `Session ${floor.n}: ${floor.title}`, text, conversation);
     scheduleCommit(`session ${floor.id}`);
     return { ok: true, floor, recalled };
   });
+  // Claude desktop app: add or remove Hivedesk's MCP server in its config (merge-only, with a backup). Claude Code uses the plugin instead.
+  handle('claude:status', () => ({ ...claudeApp.status(), root: path.join(__dirname, '..', '..') }));
+  handle('claude:connect', (_e, { remove } = {}) => claudeApp.connect({ apply: true, remove: !!remove }));
   handle('floors:list', () => hive.floors());
+  // The Lobby's look: "auto" (follows the calendar) or any theme id. With no argument it just reads the setting.
+  handle('lobby:theme', (_e, theme) => {
+    if (theme === undefined) return settings.lobbyTheme;
+    if (theme !== 'auto' && !THEME_IDS.includes(theme)) return { ok: false, error: `Unknown theme "${theme}".` };
+    settings.lobbyTheme = theme;
+    writeJson(settingsFile(), settings);
+    send('agents:changed');
+    return { ok: true, theme };
+  });
+  handle('floor:setTheme', (_e, id, theme) => { const r = hive.setFloorTheme(id, theme); if (r.ok) { send('agents:changed'); scheduleCommit(`theme ${id}`); } return r; });
   handle('hive:lessons', () => hive.lessons().map(({ text, mtime, ...l }) => ({ ...l, mtime })));
   handle('hive:lessonRead', (_e, rel) => { const l = hive.lessons().find((x) => x.rel === rel); return l ? l.text : null; }); // only known lesson files can be read
   handle('agent:configure', (_e, id, patch) => {

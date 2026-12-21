@@ -10,6 +10,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { THEME_IDS } = require('../renderer/seasons');
 
 const HOP_CAP = 8;
 const KB_MAX = 200000; // characters per knowledge note
@@ -296,6 +297,15 @@ class Hive {
     writeJson(this.p('floors.json'), all);
     this.log({ type: 'floor-created', floor: floor.id, title: floor.title, theme: floor.theme });
     return floor;
+  }
+  setFloorTheme(id, theme) {
+    const all = this.floors(), floor = all.find((f) => f.id === id);
+    if (!floor) return { ok: false, error: 'No such floor.' };
+    if (!THEME_IDS.includes(theme)) return { ok: false, error: `Unknown theme "${theme}".` };
+    floor.theme = theme;
+    writeJson(this.p('floors.json'), all);
+    this.log({ type: 'floor-theme', floor: id, theme });
+    return { ok: true, floor };
   }
   /** Put an agent on a floor (an agent can work on several). Unknown floors, agents and the secret office are ignored. */
   joinFloor(agentId, floorId) {

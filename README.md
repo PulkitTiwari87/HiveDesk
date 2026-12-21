@@ -161,6 +161,11 @@ The pixel office is rooms joined by hallways: **Your office** (desk, bookshelf, 
 ### Sessions get their own floor
 Every brief you give the orchestrator (right panel, **new floor** ticked, or **Assemble team & start** on the Team tab) opens a **session** with its own **floor**. The orchestrator works on all floors; the sub-teams and workers it dispatches to appear on the floor of that session, because it tags every dispatch and spawn request with the floor id. Each floor has its own look (loft, lab, studio, garden, night, sunset); the floor bar above the office switches between them and the **Lobby** shows everyone. Status: Implemented. Which floor a worker lands on is decided by the orchestrator following its prompt, so check the floor bar if a worker shows up in the Lobby only.
 
+### Seasons, holidays and a living office
+The office has 24 looks, picked from the selector beside the floor bar: 7 office looks, 4 **seasons** (winter, spring, summer, autumn) and 13 **holidays** (Christmas, New Year's, Valentine's, St. Patrick's, Easter, Pride, Independence Day (US), Halloween, Thanksgiving (US), Diwali, Lunar New Year, Eid al-Fitr, Hanukkah). Each has its own palette, wall decorations, window scenery (snow, petals, leaves, fireworks, bats and so on), a small item on every desk and a big one in your office. The **Lobby** is set to **Auto** and follows today's date (a holiday, else the season; northern-hemisphere seasons); every floor can have its own look, and new floors still cycle through the office looks. Moon-calendar holidays (Lunar New Year, Diwali, Eid, Hanukkah) use a built-in table for 2026 to 2030, approximate to a day; outside it, or if the date is off, pick the look by hand. Pick **Classic office** for the original look.
+
+Characters differ by role (crown, glasses, headphones, headset, hoodie, lab coat, tie, scarf, beret, beanie, hard hat, cap, beard, three more hair styles), breathe while seated, and hop with a "done!" bubble when they report a finished task. Windows have drifting clouds, the clock ticks, the coffee steams, the cooler bubbles and the arcade flickers. Status: Implemented.
+
 ### Learning from past sessions without spending tokens
 Modelled on how Hermes-style agent harnesses keep learning (a small curated memory in the prompt, reusable know-how loaded only on demand, searchable history), using plain files and no extra dependencies:
 - **Bounded memory:** each agent's `memory.md` goes into its prompt as a snapshot capped at 3,000 characters (the newest part). Agents are told to merge and replace facts rather than append forever.
@@ -197,9 +202,14 @@ Open the Hivedesk app, start a new Claude Code chat, then use `/hivedesk:hive` o
 - "switch Dwight to opus, high effort", "stop the frontend lead", "what is in my inbox?"
 - "run my Designer's persona on this file, here in this chat"
 
-Tools: list, get, hire, update, start/stop/fresh/archive, kill (needs the exact name), ask, broadcast, inbox, tasks, board and log, knowledge notes.
+Tools: list, get, hire, update, start/stop/fresh/archive, kill (needs the exact name), ask, broadcast, inbox, tasks, board and log, knowledge notes, and `set_theme`.
+
+**Floors from a chat:** a brief to the orchestrator (`ask_agent` or a message to "god") opens a new session with its own floor, exactly like a brief typed in the app; the reply says which floor (`new_floor: false` keeps it in the current session). `list_agents` shows the floors, and `set_theme` changes the look of a floor or of the Lobby.
 
 **Only in the app, never from a chat:** answering permission prompts, secret office approvals (the secret office is invisible to the plugin), full-auto autonomy, custom commands and settings.
+
+### Connect the Claude desktop app
+Settings > **Claude app** > **Connect Claude app** adds Hivedesk's tools to the Claude desktop app (the same tools as the plugin), so you can run your agents from Claude's own chat. It merges one `hivedesk` entry into `claude_desktop_config.json`, keeps your other tools, backs up an existing file, and **Disconnect** removes only that entry. Restart the Claude app afterwards. It needs Node.js on PATH (Claude runs the server with it) and Hivedesk running. From a checkout you can do the same with `node src/main/connect.js` (shows the change), `--apply` or `--remove`. Status: Implemented. After updating the plugin, update it in Claude Code too (`/plugin`) to get the floor tools.
 
 How it works: while running, the app serves a control API on `127.0.0.1` with a random token written to `~/.hivedesk/control.json`. Hivedesk's own agents are refused by the plugin. That is a guard rail, not a sandbox: any program running as you that can read that file can use the API.
 

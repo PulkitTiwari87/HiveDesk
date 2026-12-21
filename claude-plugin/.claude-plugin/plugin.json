@@ -1,6 +1,6 @@
 {
   "name": "hivedesk",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Manage and call your Hivedesk agents from any Claude Code chat.",
   "author": { "name": "Hivedesk contributors" },
   "license": "MIT"

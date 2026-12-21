@@ -110,8 +110,9 @@ input:focus, select:focus, textarea:focus { border-color: #d9a21c; box-shadow: 0
    white cards with soft layered shadows. */
 .floor { position: relative; flex: 1; min-height: 0; overflow: hidden; background: #f5eedd; border: 2px solid #1d1d1f; border-radius: 18px; }
 #tab-floor { padding: 12px 16px 16px; overflow: hidden; }
-.floorbar { display: flex; gap: 6px; flex: none; margin-bottom: 8px; overflow-x: auto; scrollbar-width: none; }
-.floorbar:empty { display: none; }
+.floorhead { display: flex; align-items: center; gap: 8px; flex: none; margin-bottom: 8px; }
+.floorbar { display: flex; gap: 6px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+#themePick { flex: none; margin-left: auto; max-width: 190px; padding: 3px 8px; border-radius: 999px; background: var(--raised); border: 1px solid var(--hairline); }
 .floorbar button { display: flex; align-items: center; gap: 6px; white-space: nowrap; border-radius: 999px; padding: 3px 12px 3px 8px; }
 .floorbar button i { width: 11px; height: 11px; border-radius: 3px; background: var(--c); border: 1px solid rgba(0, 0, 0, 0.45); flex: none; }
 .floorbar button.active { background: #fff; border-color: var(--c); box-shadow: 0 0 0 2px var(--c), 0 1px 3px rgba(40, 30, 10, 0.18); font-weight: 600; }

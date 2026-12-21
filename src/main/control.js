@@ -12,7 +12,7 @@ const crypto = require('node:crypto');
 const { EFFORTS, MODEL_RE } = require('./agents');
 
 const ENGINES = ['claude', 'local', 'codex', 'gemini', 'copilot'];
-const FIELDS = ['id', 'name', 'role', 'provider', 'model', 'effort', 'autonomy', 'reportsTo', 'cwd', 'isGod', 'status', 'ask', 'lastTool', 'error', 'unread'];
+const FIELDS = ['id', 'name', 'role', 'provider', 'model', 'effort', 'autonomy', 'reportsTo', 'cwd', 'isGod', 'floors', 'status', 'ask', 'lastTool', 'error', 'unread'];
 const ACTIONS = { start: 'agent:start', stop: 'agent:stop', fresh: 'agent:fresh', archive: 'agent:remove' };
 const READ_ONLY = new Set(['list', 'profile', 'inbox', 'tasks', 'activity']);
 
@@ -50,11 +50,20 @@ function createOps({ call, hive }) {
   const view = (a) => pick(a, FIELDS);
   const visibleInbox = async () => (await call('hive:human')).filter((m) => !m.secret);
 
+  // A brief to the orchestrator is a session: it gets its own floor in the office, like a brief typed in the app.
+  async function openSession(god, { subject, body, conversation, cwd }) {
+    const text = String(body || '').trim();
+    if (!text) fail('The message is empty.');
+    const r = checked(await call('session:start', { brief: text, title: String(subject || text).split('\n')[0].slice(0, 60), cwd: folder(cwd), conversation }));
+    return { to: god.id, delivered: 1, floor: r.floor.id, n: r.floor.n, title: r.floor.title, theme: r.floor.theme, recalledLessons: r.recalled };
+  }
+
   return {
     async list() {
       const { presets } = await call('state:get');
       return {
         agents: (await call('agents:list')).filter((a) => !a.secret).map(view),
+        floors: (await call('floors:list')).map((f) => pick(f, ['id', 'n', 'title', 'theme'])),
         presets: Object.entries(presets).filter(([, p]) => !p.secret).map(([id, p]) => ({ id, name: p.name, role: p.role })),
       };
     },
@@ -99,7 +108,15 @@ function createOps({ call, hive }) {
       if (confirm !== a.name) fail(`Killing is permanent. Pass confirm="${a.name}" once the user has agreed.`);
       return pick(checked(await call('agent:kill', a.id)), ['name', 'removed']);
     },
-    async send({ to, subject, body, conversation }) {
+    async theme({ floor, theme }) {
+      if (!theme) fail('Give a theme id.');
+      if (String(floor || 'lobby') === 'lobby') return { lobby: checked(await call('lobby:theme', String(theme))).theme };
+      const hit = (await call('floors:list')).find((f) => f.id === String(floor));
+      if (!hit) fail(`No floor "${floor}". Floors: ${(await call('floors:list')).map((f) => f.id).join(', ') || 'none yet'}.`);
+      return pick(checked(await call('floor:setTheme', hit.id, String(theme))).floor, ['id', 'title', 'theme']);
+    },
+    async send({ to, subject, body, conversation, newFloor, cwd }) {
+      if (to !== 'broadcast') { const hit = find(to); if (hit.isGod && newFloor !== false) return openSession(hit, { subject, body, conversation, cwd }); }
       const target = to === 'broadcast' ? 'broadcast' : find(to).id;
       if (!String(body || '').trim()) fail('The message is empty.');
       const delivered = await call('hive:send', { to: target, act: 'request', subject: String(subject || body).split('\n')[0].slice(0, 120), body: String(body), conversation });

@@ -30,7 +30,7 @@ function nameOf(id) { if (id === 'human') return 'You'; const a = agentById(id);
 
 // ---------------- agents list + floor ----------------
 async function refreshAgents() {
-  [state.agents, state.floors] = await Promise.all([window.hd.agents(), window.hd.floors()]);
+  [state.agents, state.floors, state.settings.lobbyTheme] = await Promise.all([window.hd.agents(), window.hd.floors(), window.hd.lobbyTheme()]);
   renderAgents();
 }
 
@@ -74,9 +74,28 @@ function renderFloor() {
   const fl = state.floors.find((f) => f.id === state.floor);
   if (!fl) state.floor = '';
   const list = fl ? state.agents.filter((a) => onFloor(a, fl.id)) : state.agents;
-  window.Office.sync(list.map((a) => ({ ...a, color: colorFor(a.id) })), { asks, theme: fl ? fl.theme : 'classic' });
+  window.Office.sync(list.map((a) => ({ ...a, color: colorFor(a.id) })), { asks, theme: fl ? fl.theme : window.Seasons.lobbyTheme(state.settings.lobbyTheme) });
   renderFloorBar();
+  renderThemePick(fl);
 }
+// The look of what you are viewing: a floor has its own theme; the Lobby follows the calendar ("auto") unless you pick one.
+function renderThemePick(fl) {
+  const pick = $('#themePick');
+  if (!pick.options.length) {
+    const group = (g) => `<optgroup label="${g}">${window.Seasons.THEMES.filter((t) => t.group === g).map((t) => `<option value="${t.id}">${esc(t.label)}</option>`).join('')}</optgroup>`;
+    pick.innerHTML = `<option value="auto">Auto (follows the calendar)</option>${['Looks', 'Seasons', 'Holidays'].map(group).join('')}`;
+  }
+  const auto = pick.querySelector('option[value="auto"]');
+  auto.hidden = auto.disabled = !!fl; // only the Lobby can follow the calendar
+  const want = fl ? fl.theme : (state.settings.lobbyTheme || 'auto');
+  pick.title = fl ? `Look of floor ${fl.n}` : 'Look of the Lobby';
+  if (document.activeElement !== pick && pick.value !== want) pick.value = want;
+}
+$('#themePick').addEventListener('change', async (e) => {
+  const r = state.floor ? await window.hd.setFloorTheme(state.floor, e.target.value) : await window.hd.lobbyTheme(e.target.value);
+  if (r && r.ok === false) toast(r.error, true);
+  await refreshAgents();
+});
 function renderFloorBar() {
   const items = state.floors.length ? [{ id: '', label: 'Lobby', theme: 'classic', list: state.agents }, ...state.floors.map((f) => ({ id: f.id, label: `${f.n} · ${f.title}`, theme: f.theme, tip: f.cwd, list: state.agents.filter((a) => onFloor(a, f.id)) }))] : [];
   const html = items.map((it) => {
@@ -737,6 +756,7 @@ function describe(ev) {
   switch (ev.type) {
     case 'message': return `<b>${esc(nameOf(ev.from))}</b> &rarr; <b>${esc((ev.to || []).map(nameOf).join(', '))}</b> [${esc(ev.act)}] ${esc(ev.subject)}${ev.escalated ? ' (escalated)' : ''}`;
     case 'agent-hired': return `Hired <b>${esc(ev.name)}</b> (${esc(ev.provider)})`;
+    case 'floor-theme': return `Floor <b>${esc(ev.floor)}</b> now looks like <b>${esc(ev.theme)}</b>`;
     case 'floor-created': return `Opened floor <b>${esc(ev.floor)}</b>: ${esc(ev.title)} (${esc(ev.theme)})`;
     case 'agent-started': return `<b>${esc(nameOf(ev.agent))}</b> ${ev.resume ? 'resumed' : 'started'}`;
     case 'agent-exited': return `<b>${esc(nameOf(ev.agent))}</b> exited (code ${esc(ev.code)})`;
@@ -835,6 +855,21 @@ $('#hireDialog').addEventListener('close', async () => {
   selectAgent(r.agent.id);
 });
 
+// Claude desktop app: add or remove Hivedesk's tools in its config (the main process merges and keeps a backup).
+async function claudeFill() {
+  const s = await window.hd.claudeStatus();
+  $('#claudeStatus').textContent = s.error ? `Config problem: ${s.error}` : `${s.connected ? 'Connected' : 'Not connected'} · ${s.file}`;
+  $('#claudeConnect').disabled = !!s.connected; $('#claudeDisconnect').disabled = !s.connected;
+  $('#claudeCodeCmd').textContent = `/plugin marketplace add ${s.root} then /plugin install hivedesk@hivedesk`;
+}
+async function claudeAct(remove) {
+  const r = await window.hd.claudeConnect({ remove });
+  toast(r.ok ? r.message : r.error, !r.ok);
+  claudeFill();
+}
+$('#claudeConnect').onclick = () => claudeAct(false);
+$('#claudeDisconnect').onclick = () => claudeAct(true);
+
 $('#btnSettings').onclick = () => {
   const f = $('#settingsForm');
   providerOptions($('#setGodProvider'), state.settings.godProvider);
@@ -845,6 +880,7 @@ $('#btnSettings').onclick = () => {
   }
   $('#settingsDialog').showModal();
   lmFill();
+  claudeFill();
 };
 $('#setPick').onclick = async () => { const p = await window.hd.pickFolder(); if (p) $('#setWorkspace').value = p; };
 $('#settingsDialog').addEventListener('close', async () => {
@@ -879,7 +915,7 @@ window.hd.onTool((id, tool) => { const a = agentById(id); if (a) { a.lastTool = 
 window.hd.onMessage((m) => {
   if (m.to !== 'human') { const a = agentById(m.to); if (a) a.unread = (a.unread || 0) + 1; }
   renderAgents();
-  window.Office.envelope(m.from, m.to);
+  window.Office.envelope(m.from, m.to, m.act);
 });
 window.hd.onLog((ev) => {
   addActivity(ev);
@@ -896,7 +932,7 @@ window.hd.onAgentsChanged(refreshAgents);
 
 // Unread counts change when agents move files to .done/: refresh periodically.
 setInterval(async () => {
-  [state.agents, state.floors] = await Promise.all([window.hd.agents(), window.hd.floors()]);
+  [state.agents, state.floors, state.settings.lobbyTheme] = await Promise.all([window.hd.agents(), window.hd.floors(), window.hd.lobbyTheme()]);
   renderAgents();
   if (state.tab === 'tasks' && !(document.activeElement && document.activeElement.closest('#kanban, #taskForm'))) loadTasks();
 }, 4000);

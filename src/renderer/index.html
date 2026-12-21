@@ -47,7 +47,7 @@
       </nav>
 
       <section class="tab active" id="tab-floor">
-        <div class="floorbar" id="floorbar"></div>
+        <div class="floorhead"><div class="floorbar" id="floorbar"></div><select id="themePick" title="Look of this floor"></select></div>
         <div class="floor" id="floor"></div>
       </section>
 
@@ -265,12 +265,19 @@
         <div class="inline"><button type="button" id="lmSetup">Set up (import the model into Ollama)</button><button type="button" id="lmCheck">Test tool calling</button></div>
         <pre id="lmLog" class="lm-log hidden"></pre>
       </fieldset>
+      <fieldset class="local">
+        <legend>Claude app</legend>
+        <div id="claudeStatus" class="hint"></div>
+        <div class="inline"><button type="button" id="claudeConnect">Connect Claude app</button><button type="button" id="claudeDisconnect">Disconnect</button></div>
+        <p class="hint">Adds Hivedesk to the tools of the Claude desktop app (merge-only, your other tools stay, the old config is backed up). Restart Claude afterwards, then ask it to list your agents or brief Orion. Claude Code uses the plugin instead: <span class="mono" id="claudeCodeCmd"></span></p>
+      </fieldset>
       <div class="dialog-actions"><button value="cancel" formnovalidate>Cancel</button><button class="primary" value="ok">Save</button></div>
     </form>
   </dialog>
 
   <script src="../../node_modules/@xterm/xterm/lib/xterm.js"></script>
   <script src="../../node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
+  <script src="seasons.js"></script>
   <script src="office.js"></script>
   <script src="app.js"></script>
 </body>

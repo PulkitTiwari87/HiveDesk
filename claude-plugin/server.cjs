@@ -26,7 +26,7 @@ async function api(op, args = {}) {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** Send a task to an agent and wait for what it sends back to the human. */
-async function ask({ agent, task, cwd, wait_seconds = 120 }, { call = api, pollMs = 2000 } = {}) {
+async function ask({ agent, task, cwd, wait_seconds = 120, new_floor }, { call = api, pollMs = 2000 } = {}) {
   const key = String(agent || '').trim().toLowerCase();
   const text = String(task || '').trim();
   if (!text) throw new Error('The task is empty.');
@@ -42,9 +42,10 @@ async function ask({ agent, task, cwd, wait_seconds = 120 }, { call = api, pollM
     cwd ? `Project folder for this task: ${cwd}` : '',
     `This was asked from a Claude Code chat. When finished, reply with one message: "to": "human", "act": "done", "conversation": "${conversation}", with the full result in "body".`,
   ].filter(Boolean).join('\n\n');
-  await call('send', { to: target.id, subject: text.split('\n')[0], body, conversation });
+  // A brief to the orchestrator opens a session with its own floor in the office (new_floor: false keeps it in the current one).
+  const sent = await call('send', { to: target.id, subject: text.split('\n')[0], body, conversation, newFloor: new_floor !== false, ...(cwd ? { cwd } : {}) });
 
-  const base = { agent: target.name, conversation };
+  const base = { agent: target.name, conversation, ...(sent && sent.floor ? { floor: sent.floor, floorTitle: sent.title, theme: sent.theme } : {}) };
   const deadline = Date.now() + Math.min(Math.max(Number(wait_seconds) || 0, 0), 600) * 1000;
   while (Date.now() < deadline) {
     await sleep(pollMs);
@@ -87,12 +88,17 @@ const TOOLS = [
   tool('update_agent', 'Change an agent: name, role, instructions, model, effort, autonomy or manager.', { agent: AGENT, name: str('New name'), ...FIELDS }, ['agent'], ({ agent, ...rest }) => api('update', { ...rest, id: agent })),
   tool('control_agent', 'start, stop, fresh (restart with a new session, forgetting the conversation) or archive an agent.', { agent: AGENT, action: oneOf(['start', 'stop', 'fresh', 'archive']) }, ['agent', 'action'], (a) => api('state', { id: a.agent, action: a.action })),
   tool('kill_agent', 'PERMANENTLY delete an agent, its memory, knowledge and transcript. Only after the user explicitly agreed. Prefer control_agent archive.', { agent: AGENT, confirm: str("The agent's exact name") }, ['agent', 'confirm'], (a) => api('kill', { id: a.agent, confirm: a.confirm }), { destructiveHint: true }),
-  tool('ask_agent', 'Call an agent: starts it if needed, sends it the task and waits for its reply.', {
+  tool('ask_agent', 'Call an agent: starts it if needed, sends it the task and waits for its reply. A brief to the orchestrator ("god") opens a new session with its own floor in the Hivedesk office, and the result says which floor.', {
     agent: AGENT,
     task: str('The task or question, self-contained'),
     cwd: str('Absolute folder of the project the task is about'),
     wait_seconds: { type: 'number', description: 'How long to wait for the reply (default 120, max 600, 0 = just send)' },
+    new_floor: { type: 'boolean', description: 'Orchestrator only: false keeps the message in the current session instead of opening a new floor (default true)' },
   }, ['agent', 'task'], (a) => ask(a)),
+  tool('set_theme', 'Change how the Hivedesk office looks: a floor id ("f2") or "lobby", and a theme (classic, loft, lab, studio, garden, night, sunset, winter, spring, summer, autumn, christmas, newyear, valentine, stpatrick, easter, pride, independence, halloween, thanksgiving, diwali, lunarnewyear, eid, hanukkah; the Lobby also takes "auto" to follow the calendar). list_agents shows the floors.', {
+    floor: str('Floor id, or "lobby" (default)'),
+    theme: str('Theme id'),
+  }, ['theme'], (a) => api('theme', a)),
   tool('broadcast', 'Send one message to every agent without waiting.', { message: str('The message') }, ['message'], (a) => api('send', { to: 'broadcast', body: a.message })),
   tool('inbox', 'Messages the agents sent to the user. Pass done=<file> to clear one the user has seen.', { done: str('File name of a message to mark handled') }, [], (a) => (a.done ? api('ack', { file: a.done }) : api('inbox'))),
   tool('tasks', 'List the team task board, or add/update a task by passing title or id.', { id: str('Task to update'), title: str('Title'), status: oneOf(['todo', 'doing', 'blocked', 'done']), assignee: AGENT, notes: str('Notes') }, [], (a) => (Object.keys(a).length ? api('taskSave', a) : api('tasks'))),
@@ -111,7 +117,7 @@ async function handle(msg) {
   if (id === undefined || id === null) return null; // notifications need no answer
   const reply = (result) => ({ jsonrpc: '2.0', id, result });
   const error = (code, message) => ({ jsonrpc: '2.0', id, error: { code, message } });
-  if (method === 'initialize') return reply({ protocolVersion: params.protocolVersion || '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'hivedesk', version: '0.1.0' }, ...(insideHive() ? {} : { instructions: INSTRUCTIONS }) });
+  if (method === 'initialize') return reply({ protocolVersion: params.protocolVersion || '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'hivedesk', version: '0.2.0' }, ...(insideHive() ? {} : { instructions: INSTRUCTIONS }) });
   if (method === 'ping') return reply({});
   if (method === 'tools/list') return reply({ tools: insideHive() ? [] : TOOLS.map(({ run: _run, ...t }) => t) });
   if (method !== 'tools/call') return error(-32601, `Unknown method ${method}`);
