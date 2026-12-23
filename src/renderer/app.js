@@ -71,12 +71,14 @@ function renderAgents() {
 const onFloor = (a, id) => a.isGod || (a.floors || []).includes(id);
 function renderFloor() {
   const asks = Number($('#askBadge').textContent) || 0;
-  const fl = state.floors.find((f) => f.id === state.floor);
+  const fl = state.floors.find((f) => f.id === state.floor && !f.closed);
   if (!fl) state.floor = '';
   const list = fl ? state.agents.filter((a) => onFloor(a, fl.id)) : state.agents;
   window.Office.sync(list.map((a) => ({ ...a, color: colorFor(a.id) })), { asks, theme: fl ? fl.theme : window.Seasons.lobbyTheme(state.settings.lobbyTheme) });
   renderFloorBar();
   renderThemePick(fl);
+  $('#autoLabel').hidden = !fl;
+  $('#autoApprove').checked = !!(fl && fl.autoApprove);
 }
 // The look of what you are viewing: a floor has its own theme; the Lobby follows the calendar ("auto") unless you pick one.
 function renderThemePick(fl) {
@@ -97,7 +99,7 @@ $('#themePick').addEventListener('change', async (e) => {
   await refreshAgents();
 });
 function renderFloorBar() {
-  const items = state.floors.length ? [{ id: '', label: 'Lobby', theme: 'classic', list: state.agents }, ...state.floors.map((f) => ({ id: f.id, label: `${f.n} · ${f.title}`, theme: f.theme, tip: f.cwd, list: state.agents.filter((a) => onFloor(a, f.id)) }))] : [];
+  const items = state.floors.length ? [{ id: '', label: 'Lobby', theme: 'classic', list: state.agents }, ...state.floors.filter((f) => !f.closed).map((f) => ({ id: f.id, label: `${f.n} · ${f.title}`, theme: f.theme, tip: f.cwd, list: state.agents.filter((a) => onFloor(a, f.id)) }))] : [];
   const html = items.map((it) => {
     const busy = it.list.filter((a) => a.status === 'working').length;
     return `<button data-floor="${esc(it.id)}" class="${it.id === state.floor ? 'active' : ''}" style="--c:${THEME_COLOR[it.theme] || THEME_COLOR.classic}" title="${esc(it.tip || '')}"><i></i>${esc(it.label)} <span class="hint">${it.list.length}${busy ? ` · ${busy} working` : ''}</span>${it.list.some((a) => a.status === 'waiting') ? '<span class="badge">!</span>' : ''}</button>`;
@@ -145,6 +147,29 @@ function renderTermHead() {
     <button class="danger" data-act="remove" title="Stop it and keep its memory">Archive</button>
     ${a.isGod ? '' : '<button class="danger" data-act="kill" title="Permanently delete this agent and its history">Kill</button>'}`;
   renderCtlBar();
+  $('#diagBar')?.remove();
+  if (a.diagnosis && !running) {
+    $('#termHead').insertAdjacentHTML('afterend', `<div id="diagBar" class="diag"><b>${esc(a.diagnosis.message)}</b> <button class="primary" id="diagFresh">Start a fresh session</button><pre>${esc(a.diagnosis.tail)}</pre></div>`);
+    $('#diagFresh').onclick = async () => { const r = await window.hd.freshAgent(a.id); if (!r.ok) toast(r.error, true); };
+  }
+  $('#holdBar')?.remove();
+  if (a.paused) {
+    $('#termHead').insertAdjacentHTML('afterend', `<div id="holdBar" class="diag"><b>Paused: ${esc(a.paused)}</b> <button id="holdResume">Resume</button> <span class="hint">A token limit is changed in the floor settings on the Progress tab.</span></div>`);
+    $('#holdResume').onclick = async () => { await window.hd.resumeAgent(a.id); refreshAgents(); };
+  }
+  $('#treeBar')?.remove();
+  if (a.worktree) {
+    $('#termHead').insertAdjacentHTML('afterend', `<div id="treeBar" class="inline"><span class="hint mono">${esc(a.worktree)}</span><button id="treeSave">Checkpoint</button><select id="treeList"><option value="">Roll back to…</option></select></div>`);
+    window.hd.treeHistory(a.id).then((h) => { $('#treeList')?.insertAdjacentHTML('beforeend', h.map((c) => `<option value="${esc(c.sha)}">${esc(c.sha)} ${esc(c.label)}</option>`).join('')); });
+    $('#treeSave').onclick = async () => { const r = await window.hd.treeCheckpoint(a.id, 'manual'); toast(r.ok ? `Saved ${r.sha}` : r.error, !r.ok); renderTermHead(); };
+    $('#treeList').onchange = async (e) => {
+      const sha = e.target.value;
+      if (!sha || !confirm(`Roll ${a.name}'s worktree back to ${sha}? The current state is saved first.`)) return;
+      const r = await window.hd.treeRollback(a.id, sha);
+      toast(r.ok ? `Rolled back. Undo with ${r.undo}.` : r.error, !r.ok);
+      renderTermHead();
+    };
+  }
   const old = $('#termWrap .err');
   if (old) old.remove();
   if (a.error && state.tab === 'terminal') {
@@ -210,7 +235,8 @@ $('#termHead').addEventListener('click', async (ev) => {
   if (act === 'folder') window.hd.openPath(`${state.hiveRoot}\\agents\\${id}`);
   if (act === 'cwd') window.hd.openPath(a.cwd || state.settings.workspace);
   if (act === 'remove') {
-    if (!confirm(`Archive ${a.name}? The process stops; its memory and messages stay in the hive.`)) return;
+    const busy = [['working', 'waiting'].includes(a.status) && 'is in the middle of a task', a.unread && `has ${a.unread} unread message(s)`].filter(Boolean).join(' and ');
+    if (!confirm(`${busy ? `WARNING: ${a.name} ${busy}. That work stops.\n\n` : ''}Archive ${a.name}? The process stops; its memory and messages stay in the hive. You can restore it from the Progress tab.`)) return;
     await window.hd.removeAgent(id);
     const t = terms.get(id); if (t) { t.term.dispose(); t.host.remove(); terms.delete(id); }
     state.selected = null;
@@ -322,11 +348,133 @@ $('#liveSend').onclick = async () => {
 setInterval(() => pollLive(false), 3000);
 
 // ---------------- tabs ----------------
+// ---------------- progress board + plan limits ----------------
+const short = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n));
+async function loadProgress() {
+  const [floors, health, rows] = await Promise.all([window.hd.progress(), window.hd.health(), window.hd.compare()]);
+  const icon = { done: '\u2705', doing: '\u{1F6E0}', blocked: '\u26D4', planned: '\u25CB' };
+  const spent = state.agents.filter((a) => a.tokens).sort((a, b) => b.tokens.fresh - a.tokens.fresh);
+  const stuck = health.stale.length ? `<div class="team-sec diag"><h3>Stuck</h3>${health.stale.map((s) => `<div class="mem-hit"><b>${esc(s.name)}</b> ${esc(s.subject)} <span class="hint">from ${esc(nameOf(s.from))} · ${s.minutes} min · ${esc(s.why)}</span></div>`).join('')}</div>` : '';
+  const gone = health.archived.length ? `<div class="team-sec"><h3>Archived agents</h3>${health.archived.map((a) => `<div class="mem-hit"><b>${esc(a.name)}</b> <span class="hint">${esc(a.role)}</span> <button data-restore="${esc(a.id)}">Restore</button></div>`).join('')}</div>` : '';
+  $('#progressBody').innerHTML = stuck + floors.slice().reverse().map((f) => `<div class="team-sec"><h3>${esc(f.n)} · ${esc(f.title)}</h3>
+      <p class="hint mono">${esc(f.folder || 'no project folder')}</p>
+      <p class="hint">A task shows done only after: <span class="mono">${esc((f.checks || []).join('  &&  ') || 'no checks set')}</span> <button data-checks="${esc(f.id)}">Set checks</button> <button data-options="${esc(f.id)}">Floor settings</button></p>
+      ${f.total ? `<progress max="100" value="${f.percent}"></progress> <b>${f.percent}%</b> <span class="hint">${f.done} of ${f.total} milestones done</span>
+      ${f.milestones.map((m) => `<div class="mem-hit">${icon[m.state]} <b>${esc(m.id)}</b> ${esc(m.name)} <span class="hint">${esc(m.note)}</span></div>`).join('')}` : '<p class="hint">No milestone table in IMPLEMENTATION_PLAN.md yet.</p>'}
+      ${f.tasks.length ? `<h4>Tasks</h4>${f.tasks.map((t) => `<div class="mem-hit">${icon[t.status === 'todo' ? 'planned' : t.status] || icon.planned} ${esc(t.title)} <span class="hint">${esc(t.assignee)} · ${esc(t.checking ? 'running checks' : t.status)}${t.check ? ` · checks ${esc(t.check)}` : ''}</span></div>`).join('')}` : ''}</div>`).join('')
+    + (spent.length ? `<div class="team-sec"><h3>Tokens by agent</h3><p class="hint">This session of each agent. "New" is input, output and cache writes; cache reads are much cheaper.</p>${spent.map((a) => `<div class="mem-hit"><b>${esc(a.name)}</b> ${short(a.tokens.fresh)} new <span class="hint">${short(a.tokens.cacheRead)} cache reads</span></div>`).join('')}</div>` : '')
+    || '<div class="empty">Brief the orchestrator to open a floor; its progress shows here.</div>';
+  const table = rows.length > 1 ? `<div class="team-sec"><h3>Compare sessions</h3><p class="hint">Give the same task once as "solo" and once as "team" to compare. Running them spends tokens.</p><table class="cmp"><tr><th>floor</th><th>mode</th><th>agents</th><th>new tokens</th><th>minutes</th><th>tasks done</th><th>checks</th></tr>${rows.map((r) => `<tr><td>${r.n} · ${esc(r.title)}</td><td>${r.mode}</td><td>${r.agents}</td><td>${short(r.tokens)}</td><td>${r.minutes}</td><td>${r.done}/${r.total}</td><td>${r.passed} passed, ${r.failed} failed</td></tr>`).join('')}</table></div>` : '';
+  $('#progressBody').insertAdjacentHTML('beforeend', table + gone);
+  checksByFloor = Object.fromEntries(floors.map((f) => [f.id, f.checks || []]));
+}
+let checksByFloor = {};
+$('#progressBody').addEventListener('click', async (e) => {
+  const { restore, checks, options } = e.target.dataset;
+  if (options) {
+    const f = state.floors.find((x) => x.id === options), form = $('#floorForm').elements;
+    if (!f) return;
+    $('#floorDialog').dataset.floor = options;
+    form.title.value = f.title; form.agentCap.value = f.agentCap || ''; form.floorCap.value = f.floorCap || '';
+    form.worktrees.checked = !!f.worktrees; form.closed.checked = !!f.closed;
+    $('#floorDialog').showModal();
+  }
+  if (restore) {
+    const r = await window.hd.restoreAgent(restore);
+    toast(r.ok ? 'Restored. Start it from its Terminal tab.' : r.error, !r.ok);
+    await refreshAgents(); loadProgress();
+  }
+  if (checks) {
+    const d = $('#checksDialog');
+    d.dataset.floor = checks;
+    $('#checksText').value = (checksByFloor[checks] || []).join('\n');
+    d.showModal();
+  }
+});
+$('#checksDialog').addEventListener('close', async () => {
+  const d = $('#checksDialog');
+  if (d.returnValue !== 'ok') return;
+  const r = await window.hd.setChecks(d.dataset.floor, $('#checksText').value.split('\n'));
+  if (!r.ok) toast(r.error, true);
+  loadProgress();
+});
+// The plan limits, laid out like Claude's own usage card. Only fields Claude Code really reports are shown.
+const resetsIn = (t) => {
+  const m = Math.round((t * 1000 - Date.now()) / 60000);
+  if (m <= 0) return 'Reset since the last reading';
+  if (m < 60) return `Resets in ${m}m`;
+  if (m < 24 * 60) return `Resets in ${Math.floor(m / 60)}h ${m % 60}m`;
+  return `Resets ${new Date(t * 1000).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' })}`;
+};
+async function loadLimits() {
+  const l = await window.hd.limits();
+  const row = (name, w) => {
+    if (!w || typeof w.used_percentage !== 'number') return '';
+    const p = Math.max(0, Math.min(100, Math.round(w.used_percentage)));
+    return `<div><div class="u-head"><b>${name}</b><span>${p}% used</span></div><div class="u-bar"><i class="${p >= 90 ? 'hot' : ''}" style="width:${p}%"></i></div><div class="hint">${w.resets_at ? esc(resetsIn(w.resets_at)) : ''}</div></div>`;
+  };
+  const rows = l ? row('5-hour limit', l.five_hour) + row('Weekly · all models', l.seven_day) : '';
+  $('#limits').innerHTML = `<div class="side-title">Usage</div>${rows ? `${rows}<div class="hint">As of ${esc(time(l.seenAt))}; updates when an agent replies.</div>` : '<div class="hint">Appears after a Claude agent gets its first reply.</div>'}`;
+}
+$('#floorDialog').addEventListener('close', async () => {
+  const d = $('#floorDialog'), form = $('#floorForm').elements;
+  if (d.returnValue !== 'ok') return;
+  const r = await window.hd.floorOptions(d.dataset.floor, { title: form.title.value, agentCap: form.agentCap.value, floorCap: form.floorCap.value, worktrees: form.worktrees.checked, closed: form.closed.checked });
+  if (!r.ok) toast(r.error, true);
+  await refreshAgents(); loadProgress();
+});
+// ---------------- timeline: replay the hive log ----------------
+const replay = { events: [], at: 0, timer: null };
+function drawTimeline() {
+  const shown = replay.events.slice(0, replay.at);
+  $('#tlPos').max = replay.events.length; $('#tlPos').value = replay.at;
+  $('#tlCount').textContent = `${replay.at} / ${replay.events.length}`;
+  $('#tlList').innerHTML = shown.slice(-60).reverse().map((ev) => `<div class="log-row"><span class="ts">${esc(time(ev.ts))}</span><span class="ty">${esc(ev.type)}</span><span>${describe(ev)}</span></div>`).join('');
+}
+async function loadTimeline() {
+  clearInterval(replay.timer);
+  replay.events = await window.hd.log(2000);
+  replay.at = replay.events.length;
+  drawTimeline();
+}
+$('#tlPos').oninput = (e) => { clearInterval(replay.timer); replay.at = Number(e.target.value); drawTimeline(); };
+$('#tlPlay').onclick = () => {
+  clearInterval(replay.timer);
+  if (replay.at >= replay.events.length) replay.at = 0;
+  replay.timer = setInterval(() => {
+    const ev = replay.events[replay.at++];
+    if (ev && ev.type === 'message') for (const to of ev.to || []) window.Office.envelope(ev.from, to, ev.act);
+    drawTimeline();
+    if (replay.at >= replay.events.length || state.tab !== 'timeline') clearInterval(replay.timer);
+  }, 350);
+};
+
+async function loadStuck() {
+  const n = (await window.hd.health()).stale.length;
+  $('#stuck').hidden = !n;
+  $('#stuck').textContent = `${n} stuck`;
+}
+$('#stuck').onclick = () => showTab('progress');
+setInterval(() => { loadLimits(); loadStuck(); if (state.tab === 'progress' && !$('#checksDialog').open && !$('#floorDialog').open) loadProgress(); }, 5000);
+loadLimits();
+$('#autoApprove').addEventListener('change', async (e) => {
+  const fl = state.floors.find((f) => f.id === state.floor);
+  if (!fl) return;
+  const on = e.target.checked;
+  if (on && !confirm(`Auto-approve on floor ${fl.n}?\n\nFolder: ${fl.cwd}\n\nAgents on this floor will read and edit files there, and run tests, lint and read-only shell commands there, without asking you. Every git command still asks. Tests run code the agents wrote, which can do anything your account can.\n\nEverything else still asks you.`)) { e.target.checked = false; return; }
+  const r = await window.hd.setAutoApprove(fl.id, on);
+  if (!r.ok) toast(r.error, true);
+  await refreshAgents();
+});
+
 function showTab(tab) {
   state.tab = tab;
   document.querySelectorAll('#tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
   document.querySelectorAll('.tab').forEach((s) => s.classList.toggle('active', s.id === `tab-${tab}`));
   window.Office.setActive(tab === 'floor');
+  if (tab === 'progress') loadProgress();
+  if (tab === 'timeline') loadTimeline();
+  if (tab === 'arch') window.ArchBoard.open(state.floors, state.floor, toast);
   if (tab === 'team') loadTeam();
   if (tab === 'secret') loadSecret();
   if (tab === 'kb') loadKb();
@@ -756,6 +904,16 @@ function describe(ev) {
   switch (ev.type) {
     case 'message': return `<b>${esc(nameOf(ev.from))}</b> &rarr; <b>${esc((ev.to || []).map(nameOf).join(', '))}</b> [${esc(ev.act)}] ${esc(ev.subject)}${ev.escalated ? ' (escalated)' : ''}`;
     case 'agent-hired': return `Hired <b>${esc(ev.name)}</b> (${esc(ev.provider)})`;
+    case 'agent-paused': return `<b>${esc(nameOf(ev.agent))}</b> paused: ${esc(ev.reason)}`;
+    case 'floor-options': return `Floor <b>${esc(ev.floor)}</b> settings changed`;
+    case 'worktree-failed': return `No worktree for <b>${esc(nameOf(ev.agent))}</b>: ${esc(ev.reason)}`;
+    case 'rollback': return `Rolled <b>${esc(nameOf(ev.agent))}</b>'s worktree back to ${esc(ev.to)}`;
+    case 'check-passed': return `Checks passed for task <b>${esc(ev.task)}</b>`;
+    case 'check-failed': return `Checks failed for task <b>${esc(ev.task)}</b>: ${esc(ev.command)}`;
+    case 'checks-set': return `Checks ${ev.count ? 'set' : 'removed'} for floor <b>${esc(ev.floor)}</b>`;
+    case 'agent-restored': return `Restored <b>${esc(nameOf(ev.agent))}</b>`;
+    case 'auto-approve': return `Auto-approval ${ev.on ? 'on' : 'off'} for floor <b>${esc(ev.floor)}</b>`;
+    case 'auto-approved': return `Approved for <b>${esc(nameOf(ev.agent))}</b>: ${esc(ev.tool)} ${esc(ev.target)}`;
     case 'floor-theme': return `Floor <b>${esc(ev.floor)}</b> now looks like <b>${esc(ev.theme)}</b>`;
     case 'floor-created': return `Opened floor <b>${esc(ev.floor)}</b>: ${esc(ev.title)} (${esc(ev.theme)})`;
     case 'agent-started': return `<b>${esc(nameOf(ev.agent))}</b> ${ev.resume ? 'resumed' : 'started'}`;
@@ -795,7 +953,7 @@ async function sendBrief() {
   if (!text) return;
   if (!g) { toast('No orchestrator. Hire one or enable it in Settings.', true); return; }
   if ($('#briefNewFloor').checked) { // a new session: its own floor, past lessons recalled, sub-teams placed on it
-    const r = await window.hd.startSession({ brief: text });
+    const r = await window.hd.startSession({ brief: text, mode: $('#briefMode').value });
     if (!r.ok) { toast(r.error, true); return; }
     toast(`Floor ${r.floor.n} opened for ${g.name}${r.recalled ? ` · ${r.recalled} past lesson${r.recalled === 1 ? '' : 's'} recalled` : ''}`);
     $('#briefText').value = '';

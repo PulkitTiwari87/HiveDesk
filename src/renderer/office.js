@@ -779,7 +779,9 @@
       const { cx, top } = p;
       const a = i === 0 ? null : agents[i - 1];
       g.font = `600 ${fp}px Inter, "Segoe UI", sans-serif`;
-      const label = (a && a.isGod ? '★ ' : '') + (a ? a.name : 'You');
+      const n = a && a.tokens ? a.tokens.fresh : 0;
+      const used = n >= 1e6 ? ` · ${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? ` · ${Math.round(n / 1e3)}k` : '';
+      const label = (a && a.isGod ? '★ ' : '') + (a ? a.name : 'You') + used;
       const tw = g.measureText(label).width, pw = tw + 22 * dpr, ph = fp + 7 * dpr, px = X(cx) - pw / 2, py = Y(top + 41.5) - ph / 2;
       g.fillStyle = 'rgba(255,255,255,0.94)'; g.strokeStyle = 'rgba(58,47,38,0.18)'; g.lineWidth = dpr;
       g.beginPath(); g.roundRect(px, py, pw, ph, ph / 2); g.fill(); g.stroke();

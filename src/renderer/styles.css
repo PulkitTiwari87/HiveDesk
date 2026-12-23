@@ -321,3 +321,30 @@ fieldset.local legend { font-size: 12px; color: var(--muted); padding: 0 6px; }
 @keyframes livepulse { 50% { opacity: 0.35; } }
 @media (prefers-reduced-motion: reduce) { .live-item.working .dot { animation: none; } .seg button { transition: none; } }
 @media (max-width: 900px) { .live { grid-template-columns: 1fr; } .live-list { max-height: 160px; } }
+
+.limits { display: flex; gap: 14px; align-items: center; font-size: 12px; white-space: nowrap; }
+.limits progress { width: 70px; height: 8px; vertical-align: middle; }
+#progressBody progress { width: 260px; }
+label.auto { display: flex; gap: 5px; align-items: center; font-size: 12px; white-space: nowrap; }
+.diag { border: 1px solid var(--red); border-radius: 10px; padding: 8px 12px; margin-bottom: 8px; }
+.diag pre { font-size: 11px; max-height: 90px; overflow: auto; margin: 6px 0 0; white-space: pre-wrap; }
+table.cmp { border-collapse: collapse; font-size: 12px; }
+table.cmp th, table.cmp td { text-align: left; padding: 3px 12px 3px 0; border-bottom: 1px solid var(--hairline); }
+label.auto[hidden] { display: none; }
+.arch { display: flex; gap: 12px; align-items: flex-start; }
+.arch-main { flex: 1; min-width: 0; overflow: auto; }
+.arch-chat { width: 280px; flex: none; display: flex; flex-direction: column; gap: 8px; }
+.arch-log { max-height: 46vh; overflow: auto; display: flex; flex-direction: column; gap: 6px; }
+.arch-log div { padding: 6px 9px; border-radius: 10px; background: var(--raised); font-size: 12px; white-space: pre-wrap; }
+.arch-log div.you { background: #fff3cf; align-self: flex-end; }
+#archDiagram svg { max-width: none; }
+#archDiagram g.node { cursor: pointer; }
+.tabs { flex-wrap: wrap; border-radius: 18px; max-width: calc(100% - 32px); }
+.arch-chat { position: sticky; top: 0; }
+.usage { padding: 0 16px 6px; display: flex; flex-direction: column; gap: 8px; }
+.usage .side-title { padding-left: 0; }
+.u-head { display: flex; justify-content: space-between; font-size: 12.5px; }
+.u-head b { font-weight: 600; }
+.u-bar { height: 6px; border-radius: 99px; background: rgba(58, 47, 38, 0.12); overflow: hidden; margin: 4px 0 2px; }
+.u-bar i { display: block; height: 100%; background: #3b7ddd; border-radius: 99px; }
+.u-bar i.hot { background: var(--red); }

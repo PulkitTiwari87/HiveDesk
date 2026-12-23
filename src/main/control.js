@@ -14,7 +14,7 @@ const { EFFORTS, MODEL_RE } = require('./agents');
 const ENGINES = ['claude', 'local', 'codex', 'gemini', 'copilot'];
 const FIELDS = ['id', 'name', 'role', 'provider', 'model', 'effort', 'autonomy', 'reportsTo', 'cwd', 'isGod', 'floors', 'status', 'ask', 'lastTool', 'error', 'unread'];
 const ACTIONS = { start: 'agent:start', stop: 'agent:stop', fresh: 'agent:fresh', archive: 'agent:remove' };
-const READ_ONLY = new Set(['list', 'profile', 'inbox', 'tasks', 'activity']);
+const READ_ONLY = new Set(['refresh', 'list', 'profile', 'inbox', 'tasks', 'activity']);
 
 const controlFile = () => path.join(process.env.HIVEDESK_HOME || path.join(os.homedir(), '.hivedesk'), 'control.json');
 const pick = (o, keys) => Object.fromEntries(keys.filter((k) => o[k] !== undefined).map((k) => [k, o[k]]));
@@ -59,6 +59,7 @@ function createOps({ call, hive }) {
   }
 
   return {
+    async refresh() { await call('window:reload'); return { refreshed: true }; },
     async list() {
       const { presets } = await call('state:get');
       return {
@@ -96,10 +97,14 @@ function createOps({ call, hive }) {
       if (!Object.keys(patch).length) fail('Nothing to change.');
       return pick(checked(await call('agent:update', a.id, patch)), ['applied', 'needsRestart']);
     },
-    async state({ id, action }) {
+    async state({ id, action, force }) {
       const a = find(id);
       if (!Object.hasOwn(ACTIONS, action)) fail(`Action must be one of: ${Object.keys(ACTIONS).join(', ')}.`);
       if (action === 'archive' && a.isGod) fail('The orchestrator can only be archived in the app.');
+      if (action === 'archive' && !force) { // archiving a busy agent loses its work in progress
+        const live = (await call('agents:list')).find((x) => x.id === a.id) || {};
+        if (live.status === 'working' || live.status === 'waiting' || live.unread) fail(`${a.name} is mid-task or has ${live.unread || 0} unread message(s). Ask the user, then pass force=true.`);
+      }
       checked(await call(ACTIONS[action], a.id));
       return { id: a.id, action };
     },

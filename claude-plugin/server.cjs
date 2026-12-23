@@ -86,7 +86,7 @@ const TOOLS = [
     objective: str('First task'),
   }, [], (a) => api('hire', a)),
   tool('update_agent', 'Change an agent: name, role, instructions, model, effort, autonomy or manager.', { agent: AGENT, name: str('New name'), ...FIELDS }, ['agent'], ({ agent, ...rest }) => api('update', { ...rest, id: agent })),
-  tool('control_agent', 'start, stop, fresh (restart with a new session, forgetting the conversation) or archive an agent.', { agent: AGENT, action: oneOf(['start', 'stop', 'fresh', 'archive']) }, ['agent', 'action'], (a) => api('state', { id: a.agent, action: a.action })),
+  tool('control_agent', 'start, stop, fresh (restart with a new session, forgetting the conversation) or archive an agent.', { agent: AGENT, action: oneOf(['start', 'stop', 'fresh', 'archive']), force: { type: 'boolean', description: 'Archive even though the agent is mid-task or has unread messages. Only after the user agreed.' } }, ['agent', 'action'], (a) => api('state', { id: a.agent, action: a.action, force: a.force === true })),
   tool('kill_agent', 'PERMANENTLY delete an agent, its memory, knowledge and transcript. Only after the user explicitly agreed. Prefer control_agent archive.', { agent: AGENT, confirm: str("The agent's exact name") }, ['agent', 'confirm'], (a) => api('kill', { id: a.agent, confirm: a.confirm }), { destructiveHint: true }),
   tool('ask_agent', 'Call an agent: starts it if needed, sends it the task and waits for its reply. A brief to the orchestrator ("god") opens a new session with its own floor in the Hivedesk office, and the result says which floor.', {
     agent: AGENT,

@@ -153,6 +153,7 @@ test('Stop hook blocks once while there is new mail, then lets the agent stop', 
   hive.send({ to: 'pam', act: 'request', subject: 'second' }, 'jim');
   assert.deepEqual(m.onHook('pam', { hook_event_name: 'Stop', stop_hook_active: true }), {}, 'stop_hook_active guards loops');
   assert.equal(m.info('pam').status, 'idle');
+  assert.deepEqual(hive.unread('pam').map((x) => x.subject), ['second'], 'the announced mail is filed; mail the agent was never told about stays unread');
 });
 
 test('idle agent with new mail is woken by typing into its terminal once', () => {

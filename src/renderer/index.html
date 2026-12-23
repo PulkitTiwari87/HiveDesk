@@ -12,6 +12,7 @@
     <div class="workspace mono" id="workspace" title="Hive folder"></div>
     <div class="title"><span class="dot"></span>Hivedesk</div>
     <div class="actions">
+      <button id="stuck" class="danger" hidden title="Messages nobody is picking up"></button>
       <button class="primary" id="btnHire">+ Hire agent</button>
       <button class="ghost" id="btnOpenHive" title="Open the hive folder">Hive folder</button>
     </div>
@@ -34,6 +35,9 @@
     <main class="main">
       <nav class="tabs" id="tabs">
         <button data-tab="floor" class="active">Floor</button>
+        <button data-tab="progress">Progress</button>
+        <button data-tab="arch">Architecture</button>
+        <button data-tab="timeline">Timeline</button>
         <button data-tab="team">Team</button>
         <button data-tab="secret">Secret office <span class="badge hidden" id="secretBadge">0</span></button>
         <button data-tab="kb">Knowledge</button>
@@ -47,8 +51,34 @@
       </nav>
 
       <section class="tab active" id="tab-floor">
-        <div class="floorhead"><div class="floorbar" id="floorbar"></div><select id="themePick" title="Look of this floor"></select></div>
+        <div class="floorhead"><div class="floorbar" id="floorbar"></div><label id="autoLabel" class="auto" hidden title="Approve file edits, reads and test/lint commands inside this floor's project folder without asking"><input type="checkbox" id="autoApprove"> auto-approve in folder</label><select id="themePick" title="Look of this floor"></select></div>
         <div class="floor" id="floor"></div>
+      </section>
+
+      <section class="tab" id="tab-progress">
+        <div id="progressBody"></div>
+      </section>
+
+      <section class="tab" id="tab-arch">
+        <div class="row-actions"><select id="archFloor"></select><span class="hint" id="archFile"></span></div>
+        <div class="arch">
+          <div class="arch-main">
+            <div id="archProposal"></div>
+            <div id="archDiagram"></div>
+            <div id="archBlock" class="hint">Select a block to see its files and tasks.</div>
+            <details><summary>Full architecture document</summary><pre id="archDoc" class="doc"></pre></details>
+          </div>
+          <div class="arch-chat">
+            <div id="archChat" class="arch-log"></div>
+            <textarea id="archText" rows="3" placeholder="Ask about the design, or say what to change. Changes come back as a proposal for you to approve."></textarea>
+            <button class="primary" id="archSend">Send</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="tab" id="tab-timeline">
+        <div class="row-actions"><button id="tlPlay" class="primary">Replay</button><input type="range" id="tlPos" min="0" value="0" style="flex:1"><span class="hint" id="tlCount"></span></div>
+        <div id="tlList" class="log-list"></div>
       </section>
 
       <section class="tab" id="tab-team">
@@ -174,10 +204,12 @@
         <textarea id="briefText" placeholder="Tell your orchestrator what you want done. Ctrl+Enter to send."></textarea>
         <div class="brief-actions">
           <label title="Every new brief gets its own floor in the office. Untick to talk to the orchestrator inside the current session."><input type="checkbox" id="briefNewFloor" checked> new floor</label>
+          <select id="briefMode" title="Solo suits small or tightly linked jobs: one agent does it all"><option value="team">team</option><option value="solo">solo</option></select>
           <label><input type="checkbox" id="briefAsMessage"> as inbox message</label>
           <button class="primary" id="briefSend">Send</button>
         </div>
       </div>
+      <div id="limits" class="usage"></div>
       <div class="side-title">Activity</div>
       <div id="activity" class="activity"></div>
     </aside>
@@ -254,6 +286,18 @@
       </label>
       <label class="check"><input type="checkbox" name="restoreAgents"> Restart every agent when the app opens</label>
       <label class="check"><input type="checkbox" name="gitCommit"> Commit the hive to git (audit trail)</label>
+      <fieldset class="local">
+        <legend>Models by role (agents without their own model; applies on their next start)</legend>
+        <label>Planning and leads <input name="planModel" placeholder="default, e.g. opus"></label>
+        <label>Review and security <input name="reviewModel" placeholder="default, e.g. opus"></label>
+        <label>Building and routine work <input name="routineModel" placeholder="default, e.g. sonnet"></label>
+      </fieldset>
+      <fieldset class="local">
+        <legend>Alerts and export (leave empty and nothing leaves this computer)</legend>
+        <label class="check"><input type="checkbox" name="desktopAlerts"> Desktop notifications when an agent needs you</label>
+        <label>Phone alert webhook (https, e.g. an ntfy topic) <input name="alertWebhook"></label>
+        <label>OpenTelemetry endpoint for agent metrics <input name="otelEndpoint" placeholder="http://localhost:4318"></label>
+      </fieldset>
       <p class="hint">Orchestrator settings apply the next time it is hired (archive it to re-hire).</p>
       <fieldset class="local">
         <legend>Local model (optional)</legend>
@@ -275,9 +319,31 @@
     </form>
   </dialog>
 
+  <dialog id="floorDialog">
+    <form method="dialog" id="floorForm" class="dialog-form">
+      <h2>Floor settings</h2>
+      <label>Name <input name="title" maxlength="60"></label>
+      <label>Token limit per agent (new tokens; empty = none) <input name="agentCap" type="number" min="0" step="10000"></label>
+      <label>Token limit for the floor <input name="floorCap" type="number" min="0" step="10000"></label>
+      <label class="check"><input type="checkbox" name="worktrees"> Give newly hired agents their own git worktree (needs at least one commit)</label>
+      <label class="check"><input type="checkbox" name="closed"> Close this floor (hide it; agents are not touched)</label>
+      <div class="dialog-actions"><button value="cancel">Cancel</button><button class="primary" value="ok">Save</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="checksDialog">
+    <form method="dialog" class="dialog-form">
+      <h2>Checks before "done"</h2>
+      <p class="hint">One command per line, run in the floor's project folder, for example .venv\Scripts\python.exe -m pytest. These commands run without asking and execute code your agents wrote.</p>
+      <textarea id="checksText" rows="4" spellcheck="false"></textarea>
+      <div class="dialog-actions"><button value="cancel">Cancel</button><button class="primary" value="ok">Save</button></div>
+    </form>
+  </dialog>
+
   <script src="../../node_modules/@xterm/xterm/lib/xterm.js"></script>
   <script src="../../node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
   <script src="seasons.js"></script>
+  <script src="arch.js"></script>
   <script src="office.js"></script>
   <script src="app.js"></script>
 </body>

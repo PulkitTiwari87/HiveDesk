@@ -2,7 +2,7 @@
 // Electron main process: owns the hive, the agents, the hook server, the
 // router loop and the single git committer. The renderer only talks via IPC.
 
-const { app, BrowserWindow, ipcMain, shell, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, dialog, Notification } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const http = require('node:http');
@@ -16,6 +16,38 @@ const localmodel = require('./localmodel');
 const { startControl } = require('./control');
 const { THEME_IDS } = require('../renderer/seasons');
 const claudeApp = require('./connect');
+const { progress, TokenMeter } = require('./insights');
+const { staleItems, floorTasks, Gate } = require('./health');
+const { phoneAlert, compareFloors } = require('./policy');
+const worktree = require('./worktree');
+const arch = require('./arch');
+// The board's chat for a floor: what the human asked (in the orchestrator's inbox) and what came back.
+function archChat(floorId) {
+  const g = hive.god();
+  const box = (dir) => [dir, path.join(dir, '.done')].flatMap((d) => { try { return fs.readdirSync(d).filter((f) => f.endsWith('.json')).map((f) => readJson(path.join(d, f), null)); } catch { return []; } });
+  const mine = (m) => m && m.conversation === `arch-${floorId}`;
+  const asked = g ? box(hive.inboxDir(g.id)).filter((m) => mine(m) && m.from === 'human').map((m) => ({ who: 'you', at: m.created_at, text: m.subject })) : [];
+  const told = box(hive.inboxDir('human')).filter(mine).map((m) => ({ who: (hive.getAgent(m.from) || {}).name || m.from, at: m.created_at, text: m.body || m.subject }));
+  return [...asked, ...told].sort((a, b) => String(a.at).localeCompare(String(b.at)));
+}
+const alerted = new Set();
+// Tell the human: a desktop notification, and their own webhook only if they set one.
+function alertHuman(key, title, body) {
+  if (alerted.has(key)) return;
+  alerted.add(key);
+  setTimeout(() => alerted.delete(key), 5 * 60000).unref();
+  if (settings.desktopAlerts && Notification.isSupported()) new Notification({ title, body: String(body).slice(0, 200) }).show();
+  phoneAlert(settings.alertWebhook, `${title}: ${String(body).slice(0, 200)}`);
+}
+const doneCount = new Map(); // floor id -> milestones done, to announce a new one
+function milestoneWatch() {
+  for (const f of hive.floors().filter((x) => !x.closed)) {
+    const p = progress(f.cwd);
+    if (doneCount.has(f.id) && p.done > doneCount.get(f.id)) alertHuman(`ms-${f.id}-${p.done}`, `Floor ${f.n}: milestone done`, `${p.done} of ${p.total} (${p.percent}%)`);
+    doneCount.set(f.id, p.done);
+  }
+}
+let gate = null;
 const mirror = new Mirror();
 
 const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
@@ -28,6 +60,10 @@ const DEFAULT_SETTINGS = {
   godModel: '',
   restoreAgents: true,
   gitCommit: true,
+  planModel: '', reviewModel: '', routineModel: '', // model by role for agents without their own; empty = default
+  desktopAlerts: true,
+  alertWebhook: '', // https URL for phone alerts; empty = nothing leaves the machine
+  otelEndpoint: '', // OpenTelemetry collector for Claude Code metrics; empty = off
   lobbyTheme: 'auto', // the Lobby's look: "auto" follows the calendar (season or holiday), or any theme id (see renderer/seasons.js)
   presetOverrides: {}, // { <presetId>: { name, role, model, effort, autonomy, instructions, reportsTo } }
   localModel: { ...localmodel.DEFAULTS }, // optional: Claude Code against a local Ollama model
@@ -91,6 +127,15 @@ function startHookServer() {
         let payload = {};
         try { payload = JSON.parse(body || '{}'); } catch {}
         let out = {};
+        if (url.searchParams.has('sl')) { // status line: remember the plan limits, print a short line
+          if (payload.rate_limits) { // kept on disk so the card is not empty after a restart
+            limits = { ...payload.rate_limits, seenAt: new Date().toISOString() };
+            try { writeJson(hive.p('limits.json'), limits); } catch (e) { console.error('limits', e); }
+          }
+          res.writeHead(200, { 'Content-Type': 'text/plain' });
+          res.end('Hivedesk');
+          return;
+        }
         try { out = agents.onHook(m[1], payload) || {}; } catch (e) { console.error('hook', e); }
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify(out));
@@ -102,8 +147,10 @@ function startHookServer() {
 const hookUrl = (id) => `http://127.0.0.1:${hookPort}/hook/${id}?t=${hookToken}`;
 
 // ---------------- hive bootstrap ----------------
+const tokenMeter = new TokenMeter();
+let limits = null; // { five_hour, seven_day, seenAt } from the newest agent status line
 function agentView(a) {
-  return { ...a, ...agents.info(a.id), unread: hive.unread(a.id).length };
+  return { ...a, ...agents.info(a.id), unread: hive.unread(a.id).length, tokens: a.provider === 'claude' ? tokenMeter.usage(a.sessionId) : null };
 }
 
 function ensureGod() {
@@ -122,6 +169,13 @@ function ensureGod() {
 
 // Local-model agents need the Ollama server up first (started on demand, only when the local model is enabled).
 async function startAgent(meta, opts) {
+  // Own worktree, only for an agent that has no session yet: moving an existing one would break its resume.
+  const floor = !meta.started && !meta.isGod && !meta.worktree && hive.floors().find((f) => f.worktrees && f.cwd && (meta.floors || []).includes(f.id));
+  if (floor) {
+    const w = worktree.create(floor.cwd, meta.id);
+    if (w.ok) meta = hive.updateAgent(meta.id, { cwd: w.dir, worktree: w.dir });
+    else hive.log({ type: 'worktree-failed', agent: meta.id, reason: w.error });
+  }
   if (meta.provider === 'local' && settings.localModel.enabled) {
     const s = await localmodel.ensureServer(settings.localModel);
     if (!s.ok) return agents.failed(meta.id, s.error);
@@ -130,8 +184,8 @@ async function startAgent(meta, opts) {
 }
 
 // A session is one brief to the orchestrator and gets its own floor in the office. The orchestrator works on every floor.
-function newFloor(brief, title, cwd) {
-  const f = hive.createFloor({ title: title || String(brief).trim().split('\n')[0], cwd });
+function newFloor(brief, title, cwd, mode) {
+  const f = hive.createFloor({ title: title || String(brief).trim().split('\n')[0], cwd, mode });
   hive.joinFloor(hive.god().id, f.id);
   return f;
 }
@@ -169,13 +223,15 @@ function boot() {
   hive = new Hive(path.join(settings.workspace, 'hive'));
   hive.init();
   hive.onLog = (ev) => send('hive:log', ev);
-  agents = new AgentManager({ hive, hookUrl, workspace: settings.workspace, localModel: () => (settings.localModel.enabled ? { baseUrl: settings.localModel.baseUrl, model: settings.localModel.name } : null) });
+  agents = new AgentManager({ hive, hookUrl, settings: () => settings, usage: (a) => (a.provider === 'claude' ? tokenMeter.usage(a.sessionId) : null), workspace: settings.workspace, localModel: () => (settings.localModel.enabled ? { baseUrl: settings.localModel.baseUrl, model: settings.localModel.name } : null) });
   agents.on('data', (id, d) => send('pty:data', id, d));
   agents.on('status', (id, info) => {
     send('agent:status', id, info);
     if (info.status === 'idle') setTimeout(() => agents.maybeWake(id), 300);
   });
   agents.on('tool', (id, tool) => send('agent:tool', id, tool));
+  agents.on('paused', (id, reason) => alertHuman(`paused-${id}`, `${(hive.getAgent(id) || {}).name || id} is paused`, reason));
+  agents.on('status', (id, info) => { if (info.status === 'waiting') alertHuman(`wait-${id}`, `${(hive.getAgent(id) || {}).name || id} needs you`, info.ask || 'It is waiting at a prompt.'); });
   hive.log({ type: 'app-start', version: app.getVersion() });
   gitInit().then(() => scheduleCommit('app start'));
   ensureGod();
@@ -183,6 +239,18 @@ function boot() {
   for (const a of toStart) startAgent(a, { resume: true });
   timers.push(setInterval(routerTick, 1000));
   timers.push(setInterval(spawnTick, 2000));
+  timers.push(setInterval(milestoneWatch, 15000));
+  gate = new Gate({ hive, onResult: ({ taskId, floor, failed }) => {
+    if (failed) alertHuman(`check-${taskId}`, `Checks failed on floor ${floor.n}`, `${taskId}: ${failed.command}`);
+    const g = hive.god();
+    if (failed && g) {
+      hive.send({ to: g.id, act: 'inform', floor: floor.id, subject: `Checks failed for task ${taskId}`, body: `The harness ran \`${failed.command}\` and it failed. The task is "blocked". Last output:\n\n${failed.output}` }, 'human');
+      agents.maybeWake(g.id);
+    }
+    scheduleCommit(`check ${taskId}`);
+    send('agents:changed');
+  } });
+  timers.push(setInterval(() => gate.tick().catch((e) => console.error('gate', e)), 5000));
 }
 
 function shutdownHive() {
@@ -197,7 +265,7 @@ function routerTick() {
   if (!deliveries.length) return;
   for (const { msg, to } of deliveries) {
     send('hive:message', { id: msg.id, from: msg.from, to, act: msg.act, subject: msg.subject });
-    if (to === 'human') send('human:new', msg);
+    if (to === 'human') { send('human:new', msg); alertHuman(`msg-${msg.id}`, `${(hive.getAgent(msg.from) || {}).name || msg.from} wrote to you`, msg.subject); }
     else agents.maybeWake(to);
   }
   scheduleCommit(`route ${deliveries.length} message(s)`);
@@ -347,12 +415,13 @@ function registerIpc() {
     return { ok: true, hired, floor };
   });
   // A prompt to the orchestrator: opens a session with its own floor. The orchestrator then delegates to sub-agents and sub-teams on that floor.
-  handle('session:start', (_e, { brief, title, cwd, conversation } = {}) => {
+  handle('session:start', (_e, { brief, title, cwd, conversation, mode } = {}) => {
     if (!hive.god()) return { ok: false, error: 'No orchestrator. Enable it in Settings first.' };
     const text = String(brief || '').trim();
     if (!text) return { ok: false, error: 'Write the brief first.' };
-    const floor = newFloor(text, title, cwd || settings.workspace);
-    const recalled = briefGod(floor, `Session ${floor.n}: ${floor.title}`, text, conversation);
+    const floor = newFloor(text, title, cwd || settings.workspace, mode);
+    const how = floor.mode === 'solo' ? 'SOLO SESSION: give the whole task to exactly ONE agent (reuse one if it fits). No sub-teams, reviewers or extra hires.\n\n' : '';
+    const recalled = briefGod(floor, `Session ${floor.n}: ${floor.title}`, how + text, conversation);
     scheduleCommit(`session ${floor.id}`);
     return { ok: true, floor, recalled };
   });
@@ -360,6 +429,53 @@ function registerIpc() {
   handle('claude:status', () => ({ ...claudeApp.status(), root: path.join(__dirname, '..', '..') }));
   handle('claude:connect', (_e, { remove } = {}) => claudeApp.connect({ apply: true, remove: !!remove }));
   handle('floors:list', () => hive.floors());
+  // App only (not in the control API): turning approval on is the human's decision.
+  handle('floor:autoApprove', (_e, id, on) => { const r = hive.setFloorAutoApprove(id, on); if (r.ok) send('agents:changed'); return r; });
+  handle('limits:get', () => limits || readJson(hive.p('limits.json'), null));
+  // Architecture board (app only). Only the human's click writes a proposal into the document.
+  handle('arch:get', (_e, id) => { const f = hive.getFloor(id); return f && f.cwd ? { ...arch.load(f.cwd), chat: archChat(id), tasks: floorTasks(hive.tasks(), id) } : null; });
+  handle('arch:ask', (_e, id, text) => {
+    const f = hive.getFloor(id), g = hive.god(), q = String(text || '').trim();
+    if (!f || !f.cwd || !g || !q) return { ok: false, error: 'Pick a floor with a project folder and write a question.' };
+    hive.send({ to: g.id, act: 'request', floor: id, conversation: `arch-${id}`, subject: q.slice(0, 300), body: arch.brief(f, f.cwd, q) }, 'human');
+    agents.maybeWake(g.id);
+    return { ok: true };
+  });
+  handle('arch:decide', (_e, id, approve, seen) => {
+    const f = hive.getFloor(id), g = hive.god();
+    if (!f || !f.cwd) return { ok: false, error: 'No project folder.' };
+    const r = arch.decide(f.cwd, !!approve, seen);
+    if (!r.ok) return r;
+    hive.log({ type: 'arch-decision', floor: id, approved: !!approve });
+    if (g) {
+      hive.send({ to: g.id, act: approve ? 'request' : 'inform', floor: id, conversation: `arch-${id}`, subject: approve ? 'Architecture change approved' : 'Architecture change rejected', body: approve ? 'The human approved your proposal and the document is updated. Add the work as milestones in IMPLEMENTATION_PLAN.md and tasks in tasks.json, and report the plan. Do not start building it until the human briefs it.' : 'The human rejected the proposal. Nothing changed.' }, 'human');
+      agents.maybeWake(g.id);
+    }
+    return r;
+  });
+  handle('floor:options', (_e, id, o) => { const r = hive.setFloorOptions(id, o || {}); if (r.ok) { send('agents:changed'); scheduleCommit(`floor ${id}`); } return r; });
+  handle('agent:resume', (_e, id) => agents.resume(id));
+  const treeOf = (id) => (hive.getAgent(id) || {}).worktree;
+  handle('tree:history', (_e, id) => (treeOf(id) ? worktree.history(treeOf(id)) : []));
+  handle('tree:checkpoint', (_e, id, label) => (treeOf(id) ? worktree.checkpoint(treeOf(id), label) : { ok: false, error: 'This agent has no worktree.' }));
+  handle('tree:rollback', (_e, id, sha) => {
+    if (!treeOf(id)) return { ok: false, error: 'This agent has no worktree.' };
+    if (['working', 'waiting'].includes(agents.info(id).status)) return { ok: false, error: 'Wait until the agent is idle.' };
+    const r = worktree.rollback(treeOf(id), sha);
+    if (r.ok) hive.log({ type: 'rollback', agent: id, to: sha });
+    return r;
+  });
+  handle('compare:get', () => compareFloors({ floors: hive.floors(), agents: hive.agents({ includeArchived: true }),
+    usage: (a) => (a.provider === 'claude' ? tokenMeter.usage(a.sessionId) : null), tasks: (f) => floorTasks(hive.tasks(), f), log: hive.readLog(5000) }));
+  // Redraw the office from disk without touching the agents (they live in this process, not in the window).
+  handle('window:reload', () => { if (win && !win.isDestroyed()) win.webContents.reloadIgnoringCache(); return true; });
+  // App only: the human decides which commands gate a floor, and what comes back from the archive.
+  handle('floor:checks', (_e, id, checks) => hive.setFloorChecks(id, checks));
+  handle('health:get', () => ({ stale: staleItems(hive, (id) => agents.info(id).status),
+    archived: hive.agents({ includeArchived: true }).filter((a) => a.archived && !a.secret).map((a) => ({ id: a.id, name: a.name, role: a.role })) }));
+  handle('agent:restore', (_e, id) => { const r = hive.restoreAgent(id); if (r.ok) { send('agents:changed'); scheduleCommit(`restore ${id}`); } return r; });
+  handle('progress:get', () => hive.floors().map((f) => ({ id: f.id, n: f.n, title: f.title, folder: f.cwd,
+    ...progress(f.cwd, hive.tasks().filter((t) => String(t.notes || '').includes(`Floor ${f.id}`) || t.floor === f.id)) })));
   // The Lobby's look: "auto" (follows the calendar) or any theme id. With no argument it just reads the setting.
   handle('lobby:theme', (_e, theme) => {
     if (theme === undefined) return settings.lobbyTheme;

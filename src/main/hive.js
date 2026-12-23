@@ -53,7 +53,7 @@ file-based. The harness is the only thing that moves messages and runs git.
                 Merge and replace facts to stay under the cap; do not append forever.
 - lessons/      what you learned from past tasks, one short file each (see "Lessons" below).
 - inbox/        messages addressed to you. Read them at the start of a task.
-- inbox/.done/  move a message here once you have handled it.
+- inbox/.done/  handled messages. For Claude agents the harness moves them here; other CLIs move them themselves.
 - outbox/       drop messages here to send them. The harness delivers them.
 
 Never write into another agent's folder. Write to your own outbox/.
@@ -286,17 +286,67 @@ class Hive {
   // ---------- floors: one per session (a brief to the orchestrator) ----------
   floors() { const f = readJson(this.p('floors.json'), []); return Array.isArray(f) ? f : []; }
   getFloor(id) { return id ? this.floors().find((f) => f.id === id) || null : null; }
-  createFloor({ title, cwd } = {}) {
+  createFloor({ title, cwd, mode } = {}) {
     const all = this.floors();
     const n = all.length + 1;
     const floor = {
       id: `f${n}`, n, title: String(title || '').trim().replace(/\s+/g, ' ').slice(0, 60) || `Session ${n}`,
-      theme: FLOOR_THEMES[(n - 1) % FLOOR_THEMES.length], cwd: cwd || '', createdAt: new Date().toISOString(),
+      theme: FLOOR_THEMES[(n - 1) % FLOOR_THEMES.length], cwd: cwd || '', mode: mode === 'solo' ? 'solo' : 'team', createdAt: new Date().toISOString(),
     };
     all.push(floor);
     writeJson(this.p('floors.json'), all);
     this.log({ type: 'floor-created', floor: floor.id, title: floor.title, theme: floor.theme });
     return floor;
+  }
+  setFloorAutoApprove(id, on) {
+    const all = this.floors(), floor = all.find((f) => f.id === id);
+    if (!floor) return { ok: false, error: 'No such floor.' };
+    if (on && !floor.cwd) return { ok: false, error: 'This floor has no project folder.' };
+    floor.autoApprove = !!on;
+    writeJson(this.p('floors.json'), all);
+    this.log({ type: 'auto-approve', floor: id, on: !!on, folder: floor.cwd });
+    return { ok: true, floor };
+  }
+  /** Commands a task must pass before it may show "done". Set by the human in the app only. */
+  setFloorChecks(id, checks) {
+    const all = this.floors(), floor = all.find((f) => f.id === id);
+    if (!floor) return { ok: false, error: 'No such floor.' };
+    const list = [].concat(checks || []).map((c) => String(c).trim()).filter(Boolean).slice(0, 6);
+    if (list.length && !floor.cwd) return { ok: false, error: 'This floor has no project folder.' };
+    if (list.length && !(floor.checks || []).length) { // work finished before the gate existed stays done
+      floor.verified = this.tasks().filter((t) => t.status === 'done').map((t) => t.id);
+    }
+    floor.checks = list;
+    writeJson(this.p('floors.json'), all);
+    this.log({ type: 'checks-set', floor: id, count: list.length });
+    return { ok: true, floor };
+  }
+  setFloorVerified(id, verified) {
+    const all = this.floors(), floor = all.find((f) => f.id === id);
+    if (!floor || JSON.stringify(floor.verified || []) === JSON.stringify(verified)) return;
+    floor.verified = verified;
+    writeJson(this.p('floors.json'), all);
+  }
+  restoreAgent(id) {
+    const a = this.getAgent(id);
+    if (!a || !a.archived) return { ok: false, error: 'That agent is not archived.' };
+    this.updateAgent(id, { archived: false, reportsTo: a.isGod ? null : this.validManager(id, a.reportsTo) });
+    this.log({ type: 'agent-restored', agent: id });
+    return { ok: true };
+  }
+  /** Name, visibility, token caps and per-agent worktrees. App only. */
+  setFloorOptions(id, o = {}) {
+    const all = this.floors(), floor = all.find((f) => f.id === id);
+    if (!floor) return { ok: false, error: 'No such floor.' };
+    const cap = (v) => Math.max(0, Math.round(Number(v)) || 0);
+    if (o.title !== undefined && String(o.title).trim()) floor.title = String(o.title).trim().replace(/\s+/g, ' ').slice(0, 60);
+    if (o.closed !== undefined) floor.closed = !!o.closed;
+    if (o.agentCap !== undefined) floor.agentCap = cap(o.agentCap);
+    if (o.floorCap !== undefined) floor.floorCap = cap(o.floorCap);
+    if (o.worktrees !== undefined) floor.worktrees = !!o.worktrees;
+    writeJson(this.p('floors.json'), all);
+    this.log({ type: 'floor-options', floor: id });
+    return { ok: true, floor };
   }
   setFloorTheme(id, theme) {
     const all = this.floors(), floor = all.find((f) => f.id === id);
@@ -378,7 +428,7 @@ class Hive {
       `You are "${meta.name}" (agent id: ${meta.id}), an autonomous agent in a collaborating hive of AI agents. Your role: ${meta.role}.`,
       `Your private hive folder is ${dir}. The shared hive is ${this.root}. Full protocol: ${this.p('PROTOCOL.md')}.`,
       'HIVE PROTOCOL, follow it on every task:',
-      `1. At the START of a task read EVERY file in ${path.join(dir, 'inbox')}. After handling a message move its file into ${path.join(dir, 'inbox', '.done')}. Your memory snapshot is below, you do not need to re-read memory.md.`,
+      `1. At the START of a task read EVERY file in ${path.join(dir, 'inbox')}. ${(meta.provider || 'claude') === 'claude' ? 'Do not move or delete inbox files: the harness files each message into .done/ when the turn that was told about it ends.' : `After handling a message move its file into ${path.join(dir, 'inbox', '.done')}.`} Your memory snapshot is below, you do not need to re-read memory.md.`,
       `2. To ask another agent for something or report back, write ONE message JSON into ${path.join(dir, 'outbox')} (schema in PROTOCOL.md). NEVER write into another agent's folder.`,
       '3. When you finish work that someone requested, send them an "act":"done" message with the result.',
       `4. MEMORY IS BOUNDED: ${path.join(dir, 'memory.md')} is loaded into your prompt up to ${MEMORY_MAX} characters. Keep it under that: durable facts only (decisions, conventions, user preferences, environment quirks). Merge and replace outdated lines instead of appending forever.`,

@@ -1,4 +1,7 @@
 'use strict';
+const { autoApprove } = require('./insights');
+const { diagnose } = require('./health');
+const { overBudget, repeated, routedModel, telemetryEnv } = require('./policy');
 // AgentManager: runs every agent as a real CLI process in a pseudo-terminal,
 // tracks its status, and wakes idle agents that have unread mail.
 
@@ -79,8 +82,10 @@ function localEnv(lm) {
 }
 
 class AgentManager extends EventEmitter {
-  constructor({ hive, hookUrl, workspace, localModel }) {
+  constructor({ hive, hookUrl, workspace, localModel, settings, usage }) {
     super();
+    this.settings = settings || (() => ({})); // app settings: model routing, telemetry
+    this.usage = usage || (() => null); // agent meta -> { fresh, cacheRead }
     this.localModel = localModel || (() => null); // () => { baseUrl, model } once the local model is set up
     this.hive = hive;
     this.hookUrl = hookUrl; // (agentId) => URL
@@ -90,7 +95,7 @@ class AgentManager extends EventEmitter {
 
   info(id) {
     const s = this.sessions.get(id);
-    return s ? { status: s.status, lastTool: s.lastTool, ask: s.ask || '', pid: s.proc ? s.proc.pid : null, error: s.error || null } : { status: 'stopped', lastTool: '', ask: '', pid: null, error: null };
+    return s ? { status: s.status, lastTool: s.lastTool, ask: s.ask || '', pid: s.proc ? s.proc.pid : null, error: s.error || null, diagnosis: s.proc ? null : s.diagnosis || null, paused: s.stopShown || '' } : { status: 'stopped', lastTool: '', ask: '', pid: null, error: null };
   }
 
   /** `ask` is the permission text from a Claude Notification hook; it only lives while status is "waiting". */
@@ -166,6 +171,7 @@ class AgentManager extends EventEmitter {
       COLORTERM: 'truecolor',
     };
     delete env.ELECTRON_RUN_AS_NODE;
+    const model = meta.provider === 'claude' ? routedModel(meta, this.settings()) : meta.model;
     // Do not leak a parent Claude session's markers into agents: they break
     // login and --resume ("inherited CLAUDE_CODE_CHILD_SESSION marker").
     const insideClaude = 'CLAUDECODE' in env || 'CLAUDE_CODE_CHILD_SESSION' in env;
@@ -180,6 +186,7 @@ class AgentManager extends EventEmitter {
       if (!lm) throw new Error('The local model is not set up yet. Open Settings > Local model and set it up first.');
       Object.assign(env, localEnv(lm));
     }
+    if (meta.provider === 'claude') Object.assign(env, telemetryEnv(this.settings().otelEndpoint));
     const resuming = !!(resume && meta.started);
     const args = [];
     let typedPrompt = null;
@@ -205,7 +212,7 @@ class AgentManager extends EventEmitter {
       args.push('--settings', this.writeClaudeSettings(meta));
       if (resuming) args.push('--resume', meta.sessionId);
       else args.push('--session-id', meta.sessionId);
-      if (meta.model || lm) args.push('--model', meta.model || lm.model);
+      if (model || lm) args.push('--model', model || lm.model);
       if (meta.provider === 'claude' && EFFORTS.includes(meta.effort)) args.push('--effort', meta.effort); // a local model has no effort levels
       if (meta.autonomy === 'edits') args.push('--permission-mode', 'acceptEdits');
       if (meta.autonomy === 'full') args.push('--dangerously-skip-permissions');
@@ -235,11 +242,14 @@ class AgentManager extends EventEmitter {
     const command = `curl -s -m 25 -X POST -H "Content-Type: application/json" --data-binary @- "${url}"`;
     const h = (matcher) => [{ ...(matcher ? { matcher } : {}), hooks: [{ type: 'command', command, timeout: 30 }] }];
     const settings = {
+      // Plan limit usage reaches the harness through the status line payload.
+      statusLine: { type: 'command', command: `curl -s -m 5 -X POST -H "Content-Type: application/json" --data-binary @- "${url}&sl=1"` },
       hooks: {
         SessionStart: h(),
         UserPromptSubmit: h(),
         PreToolUse: h('*'),
         PostToolUse: h('*'),
+        PostToolUseFailure: h('*'),
         Notification: h(),
         Stop: h(),
       },
@@ -291,6 +301,7 @@ class AgentManager extends EventEmitter {
       clearTimeout(s.quietTimer);
       if (this.sessions.get(meta.id) === s && s.proc) {
         s.proc = null;
+        s.diagnosis = diagnose(s.buf, exitCode);
         this.setStatus(meta.id, 'exited');
         this.hive.log({ type: 'agent-exited', agent: meta.id, code: exitCode });
         this.emit('exit', meta.id, exitCode);
@@ -379,7 +390,7 @@ class AgentManager extends EventEmitter {
   inboxNudge(id, msgs) {
     const list = msgs.slice(0, 8).map((m) => `[${m.act}] from ${m.from}: "${m.subject}"`).join('; ');
     const more = msgs.length > 8 ? ` (+${msgs.length - 8} more)` : '';
-    return `[hive] You have ${msgs.length} new message(s) in ${this.hive.inboxDir(id)}: ${list}${more}. Read each file, act on it, reply via your outbox if it expects a reply, then move it to inbox/.done/.`;
+    return `[hive] You have ${msgs.length} new message(s) in ${this.hive.inboxDir(id)}: ${list}${more}. Read each file, act on it, reply via your outbox if it expects a reply${this.sessions.get(id)?.hooks ? '. Do not move or delete inbox files: the harness files them when your turn ends' : ', then move it to inbox/.done/'}.`;
   }
 
   /** Wake an idle agent that has mail it has not been told about. */
@@ -395,6 +406,43 @@ class AgentManager extends EventEmitter {
     return this.type(id, this.inboxNudge(id, msgs));
   }
 
+  /** Allow a tool call without asking when a floor of this agent has auto-approval on and the fixed rule matches. */
+  approval(id, p) {
+    const meta = this.hive.getAgent(id);
+    if (!meta || meta.secret) return {};
+    const stop = this.stopReason(id, meta);
+    // A stopped agent may still write inside its own hive folder, to report.
+    const report = ['Write', 'Edit'].includes(p.tool_name) && path.resolve(String((p.tool_input || {}).file_path || '')).startsWith(this.hive.agentDir(id) + path.sep);
+    if (stop && !report) {
+      return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: `STOPPED by the harness: ${stop} Do not try other tools. Report to your manager through your outbox, then end your turn.` } };
+    }
+    const floor = this.hive.floors().find((f) => f.autoApprove && (meta.floors || []).includes(f.id)
+      && [f.cwd, meta.worktree].some((folder) => folder && autoApprove({ folder, tool: p.tool_name, input: p.tool_input || {}, cwd: p.cwd, deny: [this.hive.root] })));
+    if (!floor) return {};
+    const input = p.tool_input || {};
+    this.hive.log({ type: 'auto-approved', agent: id, floor: floor.id, tool: p.tool_name, target: String(input.file_path || input.notebook_path || input.command || input.path || '').slice(0, 200) });
+    return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow', permissionDecisionReason: `Inside the project folder of floor ${floor.id}` } };
+  }
+
+  /** Why this agent is held: a repeated error (until the human resumes it) or a token cap. */
+  stopReason(id, meta) {
+    const s = this.sessions.get(id);
+    const reason = (s && s.paused) || overBudget({ agent: meta, floors: this.hive.floors(), agents: this.hive.agents(), usage: (a) => this.usage(a) });
+    if (s && reason !== (s.stopShown || '')) {
+      s.stopShown = reason;
+      if (reason) { this.hive.log({ type: 'agent-paused', agent: id, reason }); this.emit('paused', id, reason); }
+    }
+    return reason;
+  }
+
+  resume(id) {
+    const s = this.sessions.get(id);
+    if (!s) return { ok: false, error: 'That agent is not running.' };
+    Object.assign(s, { paused: '', stopShown: '', errorCount: 0, errorKey: '' });
+    this.emit('status', id, this.info(id));
+    return { ok: true };
+  }
+
   /** Claude Code hook payload -> status update and optional decision. */
   onHook(id, p) {
     const s = this.sessions.get(id);
@@ -406,9 +454,18 @@ class AgentManager extends EventEmitter {
     if (ev === 'PreToolUse') {
       this.setStatus(id, 'working', { lastTool: p.tool_name || '' });
       this.emit('tool', id, p.tool_name || '');
+      return this.approval(id, p);
+    }
+    if (ev === 'PostToolUse') { s.errorCount = 0; this.setStatus(id, 'working'); return {}; }
+    if (ev === 'PostToolUseFailure') {
+      if (!p.is_interrupt && repeated(s, p.tool_name, p.error) && !s.paused) {
+        s.paused = `The same ${p.tool_name} error happened three times.`;
+        this.stopReason(id, this.hive.getAgent(id) || { floors: [] });
+        this.emit('status', id, this.info(id));
+      }
+      this.setStatus(id, 'working');
       return {};
     }
-    if (ev === 'PostToolUse') { this.setStatus(id, 'working'); return {}; }
     if (ev === 'Notification') {
       const msg = String(p.message || '');
       if (/permission|approve|allow/i.test(msg)) this.setStatus(id, 'waiting', { ask: msg });
@@ -418,6 +475,8 @@ class AgentManager extends EventEmitter {
     if (ev === 'Stop') {
       // Autonomy loop: keep the agent working while it has new mail.
       // stop_hook_active means we already blocked once this turn: let it stop.
+      // The turn ran to its end, so file what it was told about: agents need no shell `mv`.
+      for (const m of this.hive.unread(id)) if (s.notified.has(m.id)) this.hive.markDone(id, m._file);
       const msgs = this.fresh(id);
       if (msgs.length && !p.stop_hook_active) {
         msgs.forEach((m) => s.notified.add(m.id));
