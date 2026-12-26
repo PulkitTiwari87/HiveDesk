@@ -1,0 +1,1 @@
+Hivedesk turns one brief into an office of AI agents you can watch, and they walk over to your desk when they need a yes. Open source for Windows: github.com/PulkitTiwari87/HiveDesk

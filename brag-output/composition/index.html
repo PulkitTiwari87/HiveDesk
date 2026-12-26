@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=1920, height=1080" />
+<title>Hivedesk launch film</title>
+<script src="assets/gsap.min.js"></script>
+<style>
+  body { margin: 0; background: #1d1d1f; font-family: system-ui, sans-serif; color: #1d1d1f; }
+  #root { position: relative; width: 100%; height: 100%; overflow: hidden; background: #fbf5e6; }
+  .clip { position: absolute; inset: 0; }
+  video.clip { width: 100%; height: 100%; object-fit: cover; }
+  .black { background: #141416; display: grid; place-items: center; }
+  .hook { font: 600 66px/1.2 monospace; color: #fbf5e6; white-space: pre; letter-spacing: -0.02em; }
+  .cap { position: absolute; right: 90px; bottom: 84px; background: #1d1d1f; color: #ffffff; border-radius: 30px; padding: 34px 46px 38px; box-shadow: 0 24px 60px rgba(40,30,10,.35); }
+  .cap .big { font-size: 74px; line-height: 1.06; font-weight: 700; letter-spacing: -0.035em; }
+  .cap .sub { font-size: 38px; line-height: 1.25; font-weight: 500; color: #f6c445; margin-top: 12px; letter-spacing: -0.015em; }
+  .title { width: 850px; box-sizing: border-box; }
+  .title .big { font-size: 132px; }
+  .title .sub { color: #fbf5e6; font-size: 42px; }
+  .feat { background: #fbf5e6; }
+  .fhead { position: absolute; left: 90px; top: 128px; font-size: 40px; font-weight: 600; color: #6b6b73; letter-spacing: -0.02em; }
+  .flist { position: absolute; left: 90px; top: 214px; width: 560px; }
+  .fi { height: 104px; display: flex; align-items: center; gap: 22px; font-size: 43px; font-weight: 700; letter-spacing: -0.035em; white-space: nowrap; }
+  .fi i { width: 20px; height: 20px; border-radius: 50%; background: #f6c445; box-shadow: 0 0 0 4px #1d1d1f; flex: none; margin-left: 4px; }
+  .shot { position: absolute; left: 720px; top: 215px; width: 1140px; height: 641px; border-radius: 26px; overflow: hidden; box-shadow: 0 0 0 3px #1d1d1f, 0 34px 80px rgba(40,30,10,.28); background: #fbf5e6; }
+  .shot img { display: block; width: 1140px; height: 641px; object-fit: cover; }
+  .looks { display: grid; grid-template-columns: 568px 568px; grid-template-rows: 319px 319px; gap: 4px; background: #1d1d1f; }
+  .looks img { width: 568px; height: 319px; }
+  .scrim { background: rgba(16,17,28,.80); }
+  .end { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; color: #fff; }
+  .end .glow { position: absolute; left: 460px; top: 240px; width: 1000px; height: 600px; background: radial-gradient(closest-side, rgba(246,196,69,.34), rgba(246,196,69,0)); }
+  .end .name { position: relative; font-size: 190px; line-height: 1; font-weight: 800; letter-spacing: -0.05em; }
+  .end .line { position: relative; font-size: 72px; font-weight: 700; letter-spacing: -0.03em; color: #f6c445; margin-top: 18px; }
+  .end .meta { position: relative; font-size: 36px; font-weight: 500; color: #f1ece0; margin-top: 44px; }
+  .end .cred { position: relative; font-size: 30px; color: #d5d0c5; margin-top: 16px; }
+</style>
+</head>
+<body>
+<div id="root" data-composition-id="main" data-start="0" data-width="1920" data-height="1080" data-duration="33.3">
+  <section id="s1" class="clip black" data-start="0" data-duration="2.73" data-track-index="1"><div class="hook" id="hook"><span class="ch">I</span><span class="ch">n</span><span class="ch"> </span><span class="ch">a</span><span class="ch"> </span><span class="ch">w</span><span class="ch">o</span><span class="ch">r</span><span class="ch">l</span><span class="ch">d</span><span class="ch"> </span><span class="ch">w</span><span class="ch">h</span><span class="ch">e</span><span class="ch">r</span><span class="ch">e</span><span class="ch"> </span><span class="ch">A</span><span class="ch">I</span><span class="ch"> </span><span class="ch">a</span><span class="ch">g</span><span class="ch">e</span><span class="ch">n</span><span class="ch">t</span><span class="ch">s</span><span class="ch"> </span><span class="ch">c</span><span class="ch">o</span><span class="ch">d</span><span class="ch">e</span><span class="ch"> </span><span class="ch">a</span><span class="ch">l</span><span class="ch">o</span><span class="ch">n</span><span class="ch">e</span><span class="ch">.</span><span class="ch">.</span><span class="ch">.</span></div></section>
+  <video id="v-reveal" class="clip" src="assets/reveal.mp4" muted playsinline data-start="2.73" data-duration="3.83" data-track-index="0"></video>
+  <video id="v-hire" class="clip" src="assets/hire.mp4" muted playsinline data-start="6.56" data-duration="2.73" data-track-index="0"></video>
+  <video id="v-arrive" class="clip" src="assets/arrive.mp4" muted playsinline data-start="9.29" data-duration="3.26" data-track-index="0"></video>
+  <video id="v-ask" class="clip" src="assets/ask.mp4" muted playsinline data-start="12.55" data-duration="4.92" data-track-index="0"></video>
+  <video id="v-arch" class="clip" src="assets/arch.mp4" muted playsinline data-start="17.47" data-duration="5.46" data-track-index="0"></video>
+  <video id="v-night" class="clip" src="assets/night.mp4" muted playsinline data-start="29.48" data-duration="3.82" data-track-index="0"></video>
+  <section id="c2" class="clip" data-start="2.73" data-duration="3.83" data-track-index="2"><div class="cap title" id="cap2"><div class="big">Hivedesk</div><div class="sub">A tiny pixel office where your AI coding agents actually work.</div></div></section>
+  <section id="c3" class="clip" data-start="6.56" data-duration="2.73" data-track-index="2"><div class="cap" id="cap3"><div class="big">Give one brief.</div></div></section>
+  <section id="c4" class="clip" data-start="9.29" data-duration="3.26" data-track-index="2"><div class="cap" id="cap4"><div class="big">A whole team<br />walks in.</div></div></section>
+  <section id="c5" class="clip" data-start="12.55" data-duration="4.92" data-track-index="2"><div class="cap" id="cap5"><div class="big">They come<br />and ask you.</div><div class="sub" id="cap5b">You click Allow.</div></div></section>
+  <section id="c6" class="clip" data-start="17.47" data-duration="5.46" data-track-index="2"><div class="cap" id="cap6"><div class="big">See the architecture.</div><div class="sub" id="cap6b">What is built, and what is only planned.</div></div></section>
+  <section id="s7" class="clip feat" data-start="22.93" data-duration="6.55" data-track-index="1">
+    <div class="fhead">Also in the building</div>
+    <div class="flist"><div class="fi" id="f-tasks"><i></i><span>Shared task board</span></div><div class="fi" id="f-memory"><i></i><span>Memory with a size limit</span></div><div class="fi" id="f-live"><i></i><span>Live Claude Code mirror</span></div><div class="fi" id="f-secret"><i></i><span>Secret office</span></div><div class="fi" id="f-timeline"><i></i><span>Replayable timeline</span></div><div class="fi" id="f-looks"><i></i><span>24 office looks</span></div></div>
+    <div class="shot" id="p-tasks"><img src="assets/tasks.jpg" alt="" /></div>
+    <div class="shot" id="p-memory"><img src="assets/memory.jpg" alt="" /></div>
+    <div class="shot" id="p-live"><img src="assets/live.jpg" alt="" /></div>
+    <div class="shot" id="p-secret"><img src="assets/secret.jpg" alt="" /></div>
+    <div class="shot" id="p-timeline"><img src="assets/timeline.jpg" alt="" /></div>
+    <div class="shot looks" id="p-looks"><img src="assets/christmas.jpg" alt="" /><img src="assets/halloween.jpg" alt="" /><img src="assets/garden.jpg" alt="" /><img src="assets/lunarnewyear.jpg" alt="" /></div>
+  </section>
+  <section id="s8" class="clip scrim end" data-start="29.48" data-duration="3.82" data-track-index="1">
+    <div class="glow" id="glow"></div>
+    <div class="name" id="e1">Hivedesk</div><div class="line" id="e2">Hire your team.</div>
+    <div class="meta" id="e3">Open source for Windows&ensp;·&ensp;github.com/PulkitTiwari87/HiveDesk</div>
+    <div class="cred" id="e4">Inspired by Munder Difflin (MIT)</div>
+  </section>
+  <audio id="bed" src="assets/music/bed.mp3" data-start="0" data-duration="33.3" data-track-index="10" data-volume="0.36" data-automation='{"version":1,"lanes":[{"target":"volume","points":[{"t":0,"v":0.36},{"t":31.6,"v":0.36},{"t":33.2,"v":0}]}]}'></audio>
+  <audio id="fx0" src="assets/sfx/keypress-001.wav" data-start="0.250" data-duration="0.25" data-track-index="11" data-volume="0.35"></audio>
+  <audio id="fx1" src="assets/sfx/keypress-008.wav" data-start="0.352" data-duration="0.25" data-track-index="12" data-volume="0.35"></audio>
+  <audio id="fx2" src="assets/sfx/keypress-007.wav" data-start="0.454" data-duration="0.25" data-track-index="13" data-volume="0.35"></audio>
+  <audio id="fx3" src="assets/sfx/keypress-006.wav" data-start="0.556" data-duration="0.25" data-track-index="14" data-volume="0.35"></audio>
+  <audio id="fx4" src="assets/sfx/keypress-005.wav" data-start="0.658" data-duration="0.25" data-track-index="15" data-volume="0.35"></audio>
+  <audio id="fx5" src="assets/sfx/keypress-004.wav" data-start="0.760" data-duration="0.25" data-track-index="16" data-volume="0.35"></audio>
+  <audio id="fx6" src="assets/sfx/keypress-003.wav" data-start="0.862" data-duration="0.25" data-track-index="17" data-volume="0.35"></audio>
+  <audio id="fx7" src="assets/sfx/keypress-002.wav" data-start="0.964" data-duration="0.25" data-track-index="18" data-volume="0.35"></audio>
+  <audio id="fx8" src="assets/sfx/keypress-001.wav" data-start="1.066" data-duration="0.25" data-track-index="19" data-volume="0.35"></audio>
+  <audio id="fx9" src="assets/sfx/keypress-008.wav" data-start="1.168" data-duration="0.25" data-track-index="20" data-volume="0.35"></audio>
+  <audio id="fx10" src="assets/sfx/keypress-007.wav" data-start="1.270" data-duration="0.25" data-track-index="21" data-volume="0.35"></audio>
+  <audio id="fx11" src="assets/sfx/keypress-006.wav" data-start="1.372" data-duration="0.25" data-track-index="22" data-volume="0.35"></audio>
+  <audio id="fx12" src="assets/sfx/keypress-005.wav" data-start="1.474" data-duration="0.25" data-track-index="11" data-volume="0.35"></audio>
+  <audio id="fx13" src="assets/sfx/keypress-004.wav" data-start="1.576" data-duration="0.25" data-track-index="12" data-volume="0.35"></audio>
+  <audio id="fx14" src="assets/sfx/impactSoft_heavy_003.ogg" data-start="2.710" data-duration="0.54" data-track-index="13" data-volume="0.75"></audio>
+  <audio id="fx15" src="assets/sfx/keypress-001.wav" data-start="6.750" data-duration="0.25" data-track-index="14" data-volume="0.25"></audio>
+  <audio id="fx16" src="assets/sfx/keypress-004.wav" data-start="6.900" data-duration="0.25" data-track-index="15" data-volume="0.25"></audio>
+  <audio id="fx17" src="assets/sfx/keypress-007.wav" data-start="7.050" data-duration="0.25" data-track-index="16" data-volume="0.25"></audio>
+  <audio id="fx18" src="assets/sfx/keypress-002.wav" data-start="7.200" data-duration="0.25" data-track-index="17" data-volume="0.25"></audio>
+  <audio id="fx19" src="assets/sfx/keypress-005.wav" data-start="7.350" data-duration="0.25" data-track-index="18" data-volume="0.25"></audio>
+  <audio id="fx20" src="assets/sfx/keypress-008.wav" data-start="7.500" data-duration="0.25" data-track-index="19" data-volume="0.25"></audio>
+  <audio id="fx21" src="assets/sfx/keypress-003.wav" data-start="7.650" data-duration="0.25" data-track-index="20" data-volume="0.25"></audio>
+  <audio id="fx22" src="assets/sfx/keypress-006.wav" data-start="7.800" data-duration="0.25" data-track-index="21" data-volume="0.25"></audio>
+  <audio id="fx23" src="assets/sfx/keypress-001.wav" data-start="7.950" data-duration="0.25" data-track-index="22" data-volume="0.25"></audio>
+  <audio id="fx24" src="assets/sfx/mouseclick1.ogg" data-start="8.740" data-duration="0.05" data-track-index="11" data-volume="0.85"></audio>
+  <audio id="fx25" src="assets/sfx/impactSoft_medium_001.ogg" data-start="9.290" data-duration="0.18" data-track-index="12" data-volume="0.6"></audio>
+  <audio id="fx26" src="assets/sfx/bong_001.ogg" data-start="13.090" data-duration="0.12" data-track-index="13" data-volume="0.8"></audio>
+  <audio id="fx27" src="assets/sfx/mouseclick1.ogg" data-start="16.300" data-duration="0.05" data-track-index="14" data-volume="0.85"></audio>
+  <audio id="fx28" src="assets/sfx/drop_001.ogg" data-start="16.450" data-duration="0.1" data-track-index="15" data-volume="0.5"></audio>
+  <audio id="fx29" src="assets/sfx/impactSoft_medium_001.ogg" data-start="17.470" data-duration="0.18" data-track-index="16" data-volume="0.5"></audio>
+  <audio id="fx30" src="assets/sfx/mouseclick1.ogg" data-start="20.720" data-duration="0.05" data-track-index="17" data-volume="0.7"></audio>
+  <audio id="fx31" src="assets/sfx/card-slide-1.ogg" data-start="22.930" data-duration="0.6" data-track-index="18" data-volume="0.45"></audio>
+  <audio id="fx32" src="assets/sfx/card-slide-1.ogg" data-start="24.022" data-duration="0.6" data-track-index="19" data-volume="0.45"></audio>
+  <audio id="fx33" src="assets/sfx/card-slide-1.ogg" data-start="25.114" data-duration="0.6" data-track-index="20" data-volume="0.45"></audio>
+  <audio id="fx34" src="assets/sfx/card-slide-1.ogg" data-start="26.206" data-duration="0.6" data-track-index="21" data-volume="0.45"></audio>
+  <audio id="fx35" src="assets/sfx/card-slide-1.ogg" data-start="27.298" data-duration="0.6" data-track-index="22" data-volume="0.45"></audio>
+  <audio id="fx36" src="assets/sfx/card-slide-1.ogg" data-start="28.390" data-duration="0.6" data-track-index="11" data-volume="0.45"></audio>
+  <audio id="fx37" src="assets/sfx/impactBell_heavy_003.ogg" data-start="29.480" data-duration="0.65" data-track-index="12" data-volume="0.6"></audio>
+</div>
+<script>
+  const tl = gsap.timeline({ paused: true });
+  const rise = (sel, at) => tl.fromTo(sel, { y: 46, opacity: 0 }, { y: 0, opacity: 1, duration: 0.42, ease: 'power3.out' }, at);
+  tl.fromTo('#hook .ch', { opacity: 0 }, { opacity: 1, duration: 0.01, stagger: 0.034 }, 0.25);
+  rise('#cap2', 3.27); // beat-grid 3.27
+  rise('#cap3', 6.7);
+  rise('#cap4', 9.5);
+  rise('#cap5', 13.11); // beat-locked: 13.11 (permission card lands on the strong cue)
+  tl.fromTo('#cap5b', { opacity: 0 }, { opacity: 1, duration: 0.3 }, 15.3);
+  rise('#cap6', 17.9);
+  tl.fromTo('#cap6b', { opacity: 0 }, { opacity: 1, duration: 0.3 }, 19.1);
+  const feats = ["tasks","memory","live","secret","timeline","looks"];
+  feats.forEach((k, i) => { // beat-grid: every second beat from 22.93 (strong cue)
+    const t = 22.93 + i * 1.092;
+    tl.fromTo('#f-' + k, { x: -36, opacity: 0 }, { x: 0, opacity: 1, duration: 0.32, ease: 'power3.out' }, t);
+    tl.fromTo('#p-' + k, { x: 90, opacity: 0 }, { x: 0, opacity: 1, duration: 0.36, ease: 'power3.out' }, t);
+  });
+  tl.fromTo('#e1', { scale: 1.12, opacity: 0 }, { scale: 1, opacity: 1, duration: 0.5, ease: 'power3.out' }, 29.5);
+  rise('#e2', 30.02); rise('#e3', 30.55); rise('#e4', 30.7);
+  // audio-reactive: only the glow behind the name breathes with the low end of the bed
+  const rms = [0.46,0.53,0.41,0.25,0.21,0.26,0.28,0.23,0.21,0.25,0.26,0.27,0.29,0.31,0.32,0.25,0.39,0.45,0.51,0.31,0.22,0.28,0.29,0.3,0.24,0.18,0.16,0.17,0.1,0.11,0.11,0.12,0.32,0.54,0.7,0.55,0.33,0.32,0.35,0.36,0.32,0.22,0.11,0.03,0.01,0,0,0,0.15,0.43,0.52,0.39,0.12,0.01,0,0,0,0.01,0,0,0,0,0,0,0.04,0.4,0.51,0.53,0.19,0.03,0,0,0.01,0.17,0.35,0.35,0.35,0.35,0.34,0.34,0.32,0.35,0.45,0.52,0.27,0.07,0.01,0,0,0.07,0.24,0.29,0.29,0.26,0.24,0.3,0.29,0.34,0.46,0.51,0.44,0.24,0.18,0.2,0.22,0.22,0.16,0.06,0.02,0.01,0,0,0,0.03,0.34];
+  const glow = document.getElementById('glow');
+  rms.forEach((v, i) => tl.set(glow, { opacity: 0.35 + v * 0.65 }, 29.48 + i / 30));
+  window.__timelines['main'] = tl;
+</script>
+</body>
+</html>
