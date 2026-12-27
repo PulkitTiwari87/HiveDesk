@@ -1,34 +1,40 @@
 # LinkedIn post
 
-Attach `trailer-myvoice.mp4` (thumbnail: `trailer.jpg`). Suggested time: Tuesday to Thursday, 7:30 to 9:00 local. Not posted.
+Attach `trailer-myvoice-linkedin.mp4` (thumbnail: `trailer.jpg`). Suggested time: Tuesday to Thursday, 7:30 to 9:00 local. Not posted.
 
-## Post (1344 characters)
+## Post (1521 characters)
 
-My AI agents can go 8 replies deep in a thread. After that, the thread comes to me.
+An AI model without a harness is like a genius with no desk, no notebook and no manager.
 
-That limit is one line in Hivedesk, the open-source agent harness in this trailer. A harness is the ordinary code around the models: it carries their messages, keeps their memory and decides when they stop.
+So I built mine an office. It's called Hivedesk.
 
-Five rules shaped the design:
+What is agentic harness engineering?
+It's building everything around the AI model: what it remembers, who it talks to, which tools it can use, and when it has to stop. The model does the thinking. The harness keeps it on track.
 
-1. Messages are plain JSON files. An agent writes to its outbox, a router delivers it, and I can open any message in a text editor.
+Why is it useful?
+On its own, an agent can forget what it learned, repeat the same mistake, or keep going when it should ask. A smarter model doesn't give you a stop button. A harness does.
 
-2. Memory has a ceiling. Each agent gets 3,000 characters. Old lessons are found by keyword match, with no extra model call.
+How I used it in Hivedesk:
 
-3. Code holds the brakes. The same tool error three times in a row pauses an agent. Token caps can stop it too.
+🧠 Memory: each agent keeps a small notebook, capped at 3,000 characters, so it carries lessons forward without filling up.
 
-4. Approvals come to me by default. A fixed rule can clear routine ones if I switch it on. A second agent never can, because it can be talked into anything by the text it reads.
+👔 Teamwork: I write one brief. An orchestrator hands out the work to the other agents.
 
-5. The architecture stays on screen. The app checks which files exist and marks each part built, partial or planned.
+📨 Messages: agents talk through plain files, so I can open and read anything they said.
 
-The app screens are real, with sample data. The dramatic scenes are staged with the app's own characters. The narrator is an AI copy of my own voice.
+🛑 Brakes: the same error 3 times in a row pauses an agent. If a thread goes past 8 replies, it comes to me.
 
-It's v0.1.1, MIT licensed, and Windows only.
+✋ Permission: when an agent needs a yes, its character gets up, walks to my desk and waits.
 
-If you run more than one agent, what makes yours stop and ask you?
+Those limits are plain code, not another AI. An agent can be talked into things by the text it reads. A counter can't.
 
-P.S. The repo and the harness diagram are in the first comment.
+Then I got carried away and made it a movie trailer. Sound on. The narrator is an AI copy of my own voice.
 
-#AIAgents #OpenSource
+Hivedesk is free, open source and runs on Windows. The link is in the first comment.
+
+What's one thing you'd never let an AI agent do without asking you first?
+
+#AIAgents #HarnessEngineering #OpenSource
 
 ## First comment (attach `harness.png`)
 
